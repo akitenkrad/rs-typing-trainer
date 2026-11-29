@@ -3633,7 +3633,7 @@ impl App {
                     .prompts
                 }
                 BenchRunPart::V3(part) => {
-                    generate_v3_parallel_versions(part, &catalog, &practice_layout, &physical)
+                    generate_v3_parallel_versions(part, &catalog, &practice_layout, &physical, &mut rand::thread_rng())
                         [usize::from(run.parallel_index.clamp(1, crate::bench::PARALLEL_VERSION_COUNT) - 1)]
                     .clone()
                     .prompts

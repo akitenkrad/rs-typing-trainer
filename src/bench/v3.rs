@@ -1,6 +1,6 @@
-use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -9,6 +9,7 @@ use super::{
 };
 use crate::config::ErrorMode;
 use crate::data::{DataCatalog, DataItem, DataKind, Tier};
+use crate::engine::romaji::RomajiJudge;
 use crate::layout::KeyboardLayout;
 use crate::layout::geometry::KeyboardGeometry;
 
@@ -167,13 +168,23 @@ pub struct BenchV3Version {
     pub stages: Vec<BenchV3Stage>,
 }
 
+/// Generates the eight forms of `part`.
+///
+/// `W` draws [`W_COUNT`] words from every core English word on each call, and
+/// every stage of `EW`/`ES`/`JW`/`JS` draws its fixed count from that stage's
+/// candidate pool (see [`generate_v3_stage_pools`]); both are drawn with `rng`
+/// and shuffled with it. When the drawn prompts need fewer keystrokes than
+/// [`BenchV3Part::minimum_keystrokes`], the last stage is topped up with its
+/// unused candidates in random order. `PW` stays deterministic: the fixed-seed pseudo-words,
+/// shuffled with a fixed seed per form.
 pub fn generate_v3_parallel_versions(
     part: BenchV3Part,
     data: &DataCatalog,
     layout: &KeyboardLayout,
     geometry: &KeyboardGeometry,
+    rng: &mut impl Rng,
 ) -> Vec<BenchV3Version> {
-    generate_v3_parallel_versions_from_items(part, data.all_fixed_items(), layout, geometry)
+    generate_v3_parallel_versions_from_items(part, data.all_fixed_items(), layout, geometry, rng)
 }
 
 pub fn generate_v3_parallel_versions_from_items(
@@ -181,84 +192,137 @@ pub fn generate_v3_parallel_versions_from_items(
     items: &[DataItem],
     layout: &KeyboardLayout,
     geometry: &KeyboardGeometry,
+    rng: &mut impl Rng,
 ) -> Vec<BenchV3Version> {
-    let base_stages = base_stages(part, items, layout, geometry);
+    let pools = stage_pools(part, items, layout, geometry);
     (1..=PARALLEL_VERSION_COUNT)
-        .map(|parallel_index| build_version(part, parallel_index, &base_stages))
+        .map(|parallel_index| build_version(part, parallel_index, &pools, rng))
         .collect()
 }
 
-fn base_stages(
+/// A stage's candidate pool and the number of prompts drawn from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BenchV3StagePool {
+    pub kind: BenchV3StageKind,
+    /// Prompts drawn from `candidates` in each form. The last stage of a part
+    /// may receive more, topped up from its unused candidates until the part
+    /// reaches [`BenchV3Part::minimum_keystrokes`].
+    pub count: usize,
+    /// The deterministic candidates. For `W` these are every core English
+    /// word; for `EW`/`ES`/`JW`/`JS` the first `min(matching rows, 4 × count)`
+    /// rows in SHA-256 order; for `PW` the fixed pseudo-words.
+    pub candidates: Vec<BenchPrompt>,
+}
+
+/// The candidate pools of `part`, in stage order (short to long).
+pub fn generate_v3_stage_pools(part: BenchV3Part, data: &DataCatalog, layout: &KeyboardLayout, geometry: &KeyboardGeometry) -> Vec<BenchV3StagePool> {
+    generate_v3_stage_pools_from_items(part, data.all_fixed_items(), layout, geometry)
+}
+
+pub fn generate_v3_stage_pools_from_items(
     part: BenchV3Part,
     items: &[DataItem],
     layout: &KeyboardLayout,
     geometry: &KeyboardGeometry,
-) -> Vec<(BenchV3StageKind, Vec<BenchPrompt>)> {
+) -> Vec<BenchV3StagePool> {
+    stage_pools(part, items, layout, geometry)
+}
+
+/// Each scored stage's pool holds up to this many times its prompt count.
+const POOL_FACTOR: usize = 4;
+
+fn stage_pools(part: BenchV3Part, items: &[DataItem], layout: &KeyboardLayout, geometry: &KeyboardGeometry) -> Vec<BenchV3StagePool> {
     match part {
-        BenchV3Part::W => vec![(BenchV3StageKind::Warmup, warmup(items))],
+        BenchV3Part::W => vec![warmup_pool(items)],
         BenchV3Part::EW => vec![
-            (BenchV3StageKind::Ew3To5, english_words(items, 3, Some(5), EW_COUNTS[0])),
-            (BenchV3StageKind::Ew6To8, english_words(items, 6, Some(8), EW_COUNTS[1])),
-            (BenchV3StageKind::Ew9OrMore, english_words(items, 9, None, EW_COUNTS[2])),
+            english_words(items, BenchV3StageKind::Ew3To5, 3, Some(5), EW_COUNTS[0]),
+            english_words(items, BenchV3StageKind::Ew6To8, 6, Some(8), EW_COUNTS[1]),
+            english_words(items, BenchV3StageKind::Ew9OrMore, 9, None, EW_COUNTS[2]),
         ],
-        BenchV3Part::ES => vec![(BenchV3StageKind::EnglishSentence, english_sentences(items))],
+        BenchV3Part::ES => vec![english_sentences(items)],
         BenchV3Part::JW => vec![
-            (
-                BenchV3StageKind::JwWord2To4,
-                japanese_rows(items, DataKind::JapaneseWord, 2, 4, JW_COUNTS[0]),
-            ),
-            (
-                BenchV3StageKind::JwWord5To8,
-                japanese_rows(items, DataKind::JapaneseWord, 5, 8, JW_COUNTS[1]),
-            ),
-            (
-                BenchV3StageKind::JwPhrase6To10,
-                japanese_rows(items, DataKind::JapanesePhrase, 6, 10, JW_COUNTS[2]),
-            ),
-            (
-                BenchV3StageKind::JwPhrase11To15,
-                japanese_rows(items, DataKind::JapanesePhrase, 11, 15, JW_COUNTS[3]),
-            ),
+            japanese_rows(items, BenchV3StageKind::JwWord2To4, DataKind::JapaneseWord, 2, 4, JW_COUNTS[0]),
+            japanese_rows(items, BenchV3StageKind::JwWord5To8, DataKind::JapaneseWord, 5, 8, JW_COUNTS[1]),
+            japanese_rows(items, BenchV3StageKind::JwPhrase6To10, DataKind::JapanesePhrase, 6, 10, JW_COUNTS[2]),
+            japanese_rows(items, BenchV3StageKind::JwPhrase11To15, DataKind::JapanesePhrase, 11, 15, JW_COUNTS[3]),
         ],
-        BenchV3Part::JS => vec![(BenchV3StageKind::JapaneseSentence, japanese_sentences(items))],
-        BenchV3Part::PW => vec![(BenchV3StageKind::Pseudoword, pseudowords(items, layout, geometry))],
+        BenchV3Part::JS => vec![japanese_sentences(items)],
+        BenchV3Part::PW => {
+            let candidates = pseudowords(items, layout, geometry);
+            vec![BenchV3StagePool {
+                kind: BenchV3StageKind::Pseudoword,
+                count: candidates.len(),
+                candidates,
+            }]
+        }
     }
 }
 
-fn warmup(items: &[DataItem]) -> Vec<BenchPrompt> {
-    select_english_by_sha(core_rows(items, DataKind::EnglishWord), W_COUNT)
-        .into_iter()
-        .map(english_prompt)
-        .collect()
+fn pool_size(matching: usize, count: usize) -> usize {
+    matching.min(POOL_FACTOR * count)
 }
 
-fn english_words(items: &[DataItem], minimum: usize, maximum: Option<usize>, count: usize) -> Vec<BenchPrompt> {
-    let rows = core_rows(items, DataKind::EnglishWord).filter(|row| {
-        let length = row.text.chars().count();
-        length >= minimum && maximum.is_none_or(|maximum| length <= maximum)
-    });
-    select_english_by_sha(rows, count).into_iter().map(english_prompt).collect()
+fn warmup_pool(items: &[DataItem]) -> BenchV3StagePool {
+    let rows = core_rows(items, DataKind::EnglishWord).collect::<Vec<_>>();
+    let size = rows.len();
+    BenchV3StagePool {
+        kind: BenchV3StageKind::Warmup,
+        count: W_COUNT,
+        candidates: select_english_by_sha(rows, size).into_iter().map(english_prompt).collect(),
+    }
 }
 
-fn english_sentences(items: &[DataItem]) -> Vec<BenchPrompt> {
-    let rows = core_rows(items, DataKind::EnglishSentence).filter(|row| (30..=90).contains(&row.text.chars().count()));
-    select_english_by_sha(rows, ES_COUNT).into_iter().map(english_prompt).collect()
+fn english_pool(kind: BenchV3StageKind, rows: Vec<&DataItem>, count: usize) -> BenchV3StagePool {
+    let size = pool_size(rows.len(), count);
+    BenchV3StagePool {
+        kind,
+        count,
+        candidates: select_english_by_sha(rows, size).into_iter().map(english_prompt).collect(),
+    }
 }
 
-fn japanese_rows(items: &[DataItem], kind: DataKind, minimum: usize, maximum: usize, count: usize) -> Vec<BenchPrompt> {
-    let rows = core_rows(items, kind).filter(|row| {
-        row.reading
-            .as_deref()
-            .is_some_and(|reading| (minimum..=maximum).contains(&reading.chars().count()))
-    });
-    select_japanese_by_sha(rows, count).into_iter().filter_map(japanese_prompt).collect()
+fn japanese_pool(kind: BenchV3StageKind, rows: Vec<&DataItem>, count: usize) -> BenchV3StagePool {
+    let size = pool_size(rows.len(), count);
+    BenchV3StagePool {
+        kind,
+        count,
+        candidates: select_japanese_by_sha(rows, size).into_iter().filter_map(japanese_prompt).collect(),
+    }
 }
 
-fn japanese_sentences(items: &[DataItem]) -> Vec<BenchPrompt> {
-    select_japanese_by_sha(core_rows(items, DataKind::JapaneseSentence), JS_COUNT)
-        .into_iter()
-        .filter_map(japanese_prompt)
-        .collect()
+fn english_words(items: &[DataItem], kind: BenchV3StageKind, minimum: usize, maximum: Option<usize>, count: usize) -> BenchV3StagePool {
+    let rows = core_rows(items, DataKind::EnglishWord)
+        .filter(|row| {
+            let length = row.text.chars().count();
+            length >= minimum && maximum.is_none_or(|maximum| length <= maximum)
+        })
+        .collect();
+    english_pool(kind, rows, count)
+}
+
+fn english_sentences(items: &[DataItem]) -> BenchV3StagePool {
+    let rows = core_rows(items, DataKind::EnglishSentence)
+        .filter(|row| (30..=90).contains(&row.text.chars().count()))
+        .collect();
+    english_pool(BenchV3StageKind::EnglishSentence, rows, ES_COUNT)
+}
+
+fn japanese_rows(items: &[DataItem], kind: BenchV3StageKind, data_kind: DataKind, minimum: usize, maximum: usize, count: usize) -> BenchV3StagePool {
+    let rows = core_rows(items, data_kind)
+        .filter(|row| {
+            row.reading
+                .as_deref()
+                .is_some_and(|reading| (minimum..=maximum).contains(&reading.chars().count()))
+        })
+        .collect();
+    japanese_pool(kind, rows, count)
+}
+
+fn japanese_sentences(items: &[DataItem]) -> BenchV3StagePool {
+    // Rows without a reading cannot become prompts, so they do not count
+    // towards the pool size either.
+    let rows = core_rows(items, DataKind::JapaneseSentence).filter(|row| row.reading.is_some()).collect();
+    japanese_pool(BenchV3StageKind::JapaneseSentence, rows, JS_COUNT)
 }
 
 fn pseudowords(items: &[DataItem], layout: &KeyboardLayout, geometry: &KeyboardGeometry) -> Vec<BenchPrompt> {
@@ -267,6 +331,21 @@ fn pseudowords(items: &[DataItem], layout: &KeyboardLayout, geometry: &KeyboardG
     let mut rng = StdRng::seed_from_u64(0xB3EC_3000_D15C_A11E);
     let candidates = generate_candidates(&model, layout, geometry, &Default::default(), &mut rng);
     select_pseudowords(candidates, &model.character_shares, &class_shares)
+}
+
+/// The fewest keystrokes that complete `prompt`: the target's characters for
+/// English, and the shortest romaji spelling of every mora for Japanese.
+fn prompt_keystrokes(prompt: &BenchPrompt) -> usize {
+    prompt.reading.as_deref().map_or_else(
+        || prompt.target.chars().count(),
+        |reading| {
+            RomajiJudge::new(reading)
+                .spelling_variants()
+                .into_iter()
+                .map(|(_, variants)| variants.into_iter().map(|variant| variant.chars().count()).min().unwrap_or(0))
+                .sum()
+        },
+    )
 }
 
 fn core_rows(items: &[DataItem], kind: DataKind) -> impl Iterator<Item = &DataItem> {
@@ -281,22 +360,51 @@ fn english_prompt(row: &DataItem) -> BenchPrompt {
     }
 }
 
-fn build_version(part: BenchV3Part, parallel_index: u8, base_stages: &[(BenchV3StageKind, Vec<BenchPrompt>)]) -> BenchV3Version {
+fn build_version(part: BenchV3Part, parallel_index: u8, pools: &[BenchV3StagePool], rng: &mut impl Rng) -> BenchV3Version {
     let mut prompts = Vec::new();
-    let mut stages = Vec::with_capacity(base_stages.len());
-    for (stage_index, (kind, base)) in base_stages.iter().enumerate() {
-        let mut stage_prompts = base.clone();
-        if part != BenchV3Part::W {
+    let mut stages = Vec::with_capacity(pools.len());
+    // Unused candidates of the last stage, in random order, for topping up.
+    let mut spare = Vec::new();
+    for (stage_index, pool) in pools.iter().enumerate() {
+        let stage_prompts = if part == BenchV3Part::PW {
+            let mut stage_prompts = pool.candidates.clone();
             let seed = 0xB3EC_3000_D15C_A11Eu64 ^ (part.seed_tag() << 32) ^ ((stage_index as u64) << 16) ^ u64::from(parallel_index);
             stage_prompts.shuffle(&mut StdRng::seed_from_u64(seed));
-        }
+            stage_prompts
+        } else {
+            // A random permutation of the pool: its first `count` entries are
+            // a uniform draw without replacement, already in random order, and
+            // the rest stay in random order for the top-up below.
+            let mut order = (0..pool.candidates.len()).collect::<Vec<_>>();
+            order.shuffle(rng);
+            let rest = order.split_off(pool.count.min(order.len()));
+            if stage_index + 1 == pools.len() {
+                spare = rest;
+            }
+            order.into_iter().map(|index| pool.candidates[index].clone()).collect()
+        };
         let start = prompts.len();
         prompts.extend(stage_prompts);
         stages.push(BenchV3Stage {
-            kind: *kind,
+            kind: pool.kind,
             start,
             end: prompts.len(),
         });
+    }
+    // Keep the 50 % keystroke margin on every draw: when the drawn prompts
+    // fall short, append unused candidates of the last stage one by one.
+    // Redrawing until the total is reached would favour long candidates.
+    if let (Some(last_pool), Some(last_stage)) = (pools.last(), stages.last_mut()) {
+        let mut keystrokes = prompts.iter().map(prompt_keystrokes).sum::<usize>();
+        for index in spare {
+            if keystrokes >= part.minimum_keystrokes() {
+                break;
+            }
+            let prompt = last_pool.candidates[index].clone();
+            keystrokes += prompt_keystrokes(&prompt);
+            prompts.push(prompt);
+        }
+        last_stage.end = prompts.len();
     }
     BenchV3Version {
         id: format!("{BENCH_V3_SERIES}/{}/{parallel_index:02}", part.as_str()),
