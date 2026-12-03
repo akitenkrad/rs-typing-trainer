@@ -17,6 +17,10 @@ const PHRASES_EN_GZ: &[u8] = include_bytes!("../../data/en_phrases.tsv.gz");
 const PHRASES_JA_GZ: &[u8] = include_bytes!("../../data/ja_phrases.tsv.gz");
 const SENTENCES_EN_GZ: &[u8] = include_bytes!("../../data/en_sentences.tsv.gz");
 const SENTENCES_JA_GZ: &[u8] = include_bytes!("../../data/ja_sentences.tsv.gz");
+const GEN_SENTENCES_JA_GZ: &[u8] = include_bytes!("../../data/ja_gen_sentences.tsv.gz");
+const GEN_PHRASES_JA_GZ: &[u8] = include_bytes!("../../data/ja_gen_phrases.tsv.gz");
+const GEN_PASSAGES_JA_GZ: &[u8] = include_bytes!("../../data/ja_gen_passages.tsv.gz");
+const GEN_SETTINGS_GZ: &[u8] = include_bytes!("../../data/gen_settings.tsv.gz");
 /// Aozora Bunko works cited by the bundled Japanese sentences:
 /// `id<TAB>author<TAB>title`.
 const AOZORA_WORKS_GZ: &[u8] = include_bytes!("../../data/aozora_works.tsv.gz");
@@ -60,9 +64,13 @@ struct BundledText {
     words_ja: String,
     phrases_en: String,
     phrases_ja: String,
+    gen_phrases_ja: String,
     sentences_en: String,
     sentences_ja: String,
+    gen_sentences_ja: String,
     passages_ja: String,
+    gen_passages_ja: String,
+    gen_settings: String,
     aozora_works: String,
 }
 
@@ -75,6 +83,8 @@ pub enum PromptSource {
     Tatoeba { sentence_id: String },
     /// Several Tatoeba sentences typed as one passage, in order.
     TatoebaSet { sentence_ids: Vec<String> },
+    /// Text authored for this project with an LLM under one generated setting.
+    Generated { setting_id: String, genre: String, genre_en: String },
 }
 
 impl PromptSource {
@@ -87,6 +97,8 @@ impl PromptSource {
             (Self::TatoebaSet { sentence_ids }, _) => {
                 format!("Tatoeba {}", sentence_ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(" "))
             }
+            (Self::Generated { genre, .. }, Lang::Ja) => format!("生成文（{genre}）"),
+            (Self::Generated { genre_en, .. }, Lang::En) => format!("Generated text ({genre_en})"),
         }
     }
 }
@@ -133,6 +145,7 @@ pub struct DataCatalog {
 impl DataCatalog {
     pub fn load(config: &DataConfig, home: &Path) -> AppResult<Self> {
         let bundled = bundled_text()?;
+        let generated_settings = parse_generated_settings(&bundled.gen_settings)?;
         let words_en_source = read_or_bundled(config.words_en.as_deref(), &bundled.words_en, home)?;
         let words_ja_source = read_or_bundled(config.words_ja.as_deref(), &bundled.words_ja, home)?;
         let phrases_en_user = config
@@ -158,6 +171,12 @@ impl DataCatalog {
         english_phrase_items.retain(|item| seen_phrase_keys.insert(item.key.clone()));
         fixed.extend(english_phrase_items);
         let mut japanese_phrase_items = parse_japanese_items(&bundled.phrases_ja, DataKind::JapanesePhrase, true)?;
+        let next_phrase_rank = japanese_phrase_items.iter().filter_map(|item| item.rank).max().unwrap_or(0) + 1;
+        japanese_phrase_items.extend(parse_generated_items(
+            &bundled.gen_phrases_ja,
+            DataKind::JapanesePhrase,
+            Some(next_phrase_rank),
+        )?);
         if let Some(source) = &phrases_ja_user {
             japanese_phrase_items.extend(parse_japanese_items(source, DataKind::JapanesePhrase, false)?);
         }
@@ -174,6 +193,9 @@ impl DataCatalog {
             DataKind::JapaneseSentence,
             config.sentences_ja.is_none(),
         )?);
+        if config.sentences_ja.is_none() {
+            fixed.extend(parse_generated_items(&bundled.gen_sentences_ja, DataKind::JapaneseSentence, None)?);
+        }
         let mut phrases_en = load_one_column_source(&bundled.phrases_en, true)?;
         if let Some(source) = &phrases_en_user {
             phrases_en.extend(load_one_column_source(source, false)?);
@@ -181,20 +203,30 @@ impl DataCatalog {
         let mut seen_english_phrases = HashSet::new();
         phrases_en.retain(|text| seen_english_phrases.insert(text.clone()));
         let mut phrases_ja = load_japanese_source(&bundled.phrases_ja)?;
+        phrases_ja.extend(load_japanese_source(&bundled.gen_phrases_ja)?);
         if let Some(source) = &phrases_ja_user {
             phrases_ja.extend(load_japanese_source(source)?);
         }
         let mut seen_japanese_phrases = HashSet::new();
         phrases_ja.retain(|row| seen_japanese_phrases.insert((row.text.clone(), row.reading.clone())));
-        let sources = sentence_sources(&fixed, &bundled.aozora_works)?;
+        let mut sources = sentence_sources(&fixed, &bundled.aozora_works)?;
+        if config.sentences_ja.is_none() {
+            sources.extend(generated_sentence_sources(&bundled.gen_sentences_ja, &generated_settings)?);
+        }
+        let mut sentences_ja = load_japanese_source(&sentences_ja_source)?;
+        if config.sentences_ja.is_none() {
+            sentences_ja.extend(load_japanese_source(&bundled.gen_sentences_ja)?);
+        }
+        let mut passages_ja = parse_japanese_passages(&bundled.passages_ja, &bundled.aozora_works)?;
+        passages_ja.extend(parse_generated_passages(&bundled.gen_passages_ja, &generated_settings)?);
         Ok(Self {
             words_en: load_one_column_source(&words_en_source, config.words_en.is_none())?,
             words_ja: load_japanese_source(&words_ja_source)?,
             phrases_en,
             phrases_ja,
             sentences_en: load_one_column_source(&sentences_en_source, config.sentences_en.is_none())?,
-            sentences_ja: load_japanese_source(&sentences_ja_source)?,
-            passages_ja: parse_japanese_passages(&bundled.passages_ja, &bundled.aozora_works)?,
+            sentences_ja,
+            passages_ja,
             fixed,
             sources,
         })
@@ -494,6 +526,117 @@ fn parse_japanese_items(source: &str, kind: DataKind, bundled: bool) -> AppResul
     Ok(items)
 }
 
+fn parse_generated_items(source: &str, kind: DataKind, first_rank: Option<usize>) -> AppResult<Vec<DataItem>> {
+    let mut items = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields = line.split('\t').collect::<Vec<_>>();
+        if fields.len() != 4 || fields[0].is_empty() || fields[1].is_empty() || fields[2].is_empty() {
+            return Err(AppError::Record(format!(
+                "generated Japanese TSV line {} needs four non-empty fields",
+                index + 1
+            )));
+        }
+        let rank = first_rank.map(|rank| rank + items.len());
+        let source_id = (kind == DataKind::JapaneseSentence).then(|| fields[2].to_owned());
+        items.push(DataItem {
+            kind,
+            key: format!("{}:{}\t{}", kind_key(kind), fields[0], fields[1]),
+            text: fields[0].to_owned(),
+            reading: Some(fields[1].to_owned()),
+            rank,
+            tier: parse_tier(fields[3], index + 1)?,
+            source_id,
+            author: None,
+        });
+    }
+    Ok(items)
+}
+
+#[derive(Clone, Debug)]
+struct GeneratedSetting {
+    genre: String,
+    genre_en: String,
+}
+
+fn parse_generated_settings(source: &str) -> AppResult<HashMap<String, GeneratedSetting>> {
+    let mut settings = HashMap::new();
+    for (index, line) in source.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields = line.split('\t').collect::<Vec<_>>();
+        if fields.len() != 7 || fields[0].is_empty() || fields[1].is_empty() || fields[2].is_empty() {
+            return Err(AppError::Record(format!("generated setting line {} needs seven fields", index + 1)));
+        }
+        if settings
+            .insert(
+                fields[0].to_owned(),
+                GeneratedSetting {
+                    genre: fields[1].to_owned(),
+                    genre_en: fields[2].to_owned(),
+                },
+            )
+            .is_some()
+        {
+            return Err(AppError::Record(format!("generated setting line {} duplicates {}", index + 1, fields[0])));
+        }
+    }
+    Ok(settings)
+}
+
+fn generated_source(setting_id: &str, settings: &HashMap<String, GeneratedSetting>, line: usize) -> AppResult<PromptSource> {
+    let setting = settings
+        .get(setting_id)
+        .ok_or_else(|| AppError::Record(format!("generated Japanese TSV line {line} references unknown setting {setting_id}")))?;
+    Ok(PromptSource::Generated {
+        setting_id: setting_id.to_owned(),
+        genre: setting.genre.clone(),
+        genre_en: setting.genre_en.clone(),
+    })
+}
+
+fn generated_sentence_sources(source: &str, settings: &HashMap<String, GeneratedSetting>) -> AppResult<HashMap<String, PromptSource>> {
+    let mut sources = HashMap::new();
+    for (index, line) in source.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields = line.split('\t').collect::<Vec<_>>();
+        if fields.len() != 4 {
+            return Err(AppError::Record(format!("generated Japanese TSV line {} needs four fields", index + 1)));
+        }
+        let key = format!("{}:{}\t{}", kind_key(DataKind::JapaneseSentence), fields[0], fields[1]);
+        sources.insert(key, generated_source(fields[2], settings, index + 1)?);
+    }
+    Ok(sources)
+}
+
+fn parse_generated_passages(source: &str, settings: &HashMap<String, GeneratedSetting>) -> AppResult<Vec<JapanesePassage>> {
+    let mut passages = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields = line.split('\t').collect::<Vec<_>>();
+        if fields.len() != 4 || fields[0].is_empty() || fields[1].is_empty() || fields[2].is_empty() {
+            return Err(AppError::Record(format!(
+                "generated passage line {} needs four non-empty fields",
+                index + 1
+            )));
+        }
+        parse_tier(fields[3], index + 1)?;
+        passages.push(JapanesePassage {
+            text: fields[0].to_owned(),
+            reading: fields[1].to_owned(),
+            source: Some(generated_source(fields[2], settings, index + 1)?),
+        });
+    }
+    Ok(passages)
+}
+
 /// The Aozora Bunko work table: `id → (author, title)`.
 fn aozora_work_table(aozora_works: &str) -> AppResult<HashMap<&str, (&str, &str)>> {
     let mut works = HashMap::new();
@@ -600,9 +743,13 @@ fn bundled_text() -> AppResult<&'static BundledText> {
                 words_ja: decompress(WORDS_JA_GZ)?,
                 phrases_en: decompress(PHRASES_EN_GZ)?,
                 phrases_ja: decompress(PHRASES_JA_GZ)?,
+                gen_phrases_ja: decompress(GEN_PHRASES_JA_GZ)?,
                 sentences_en: decompress(SENTENCES_EN_GZ)?,
                 sentences_ja: decompress(SENTENCES_JA_GZ)?,
+                gen_sentences_ja: decompress(GEN_SENTENCES_JA_GZ)?,
                 passages_ja: decompress(PASSAGES_JA_GZ)?,
+                gen_passages_ja: decompress(GEN_PASSAGES_JA_GZ)?,
+                gen_settings: decompress(GEN_SETTINGS_GZ)?,
                 aozora_works: decompress(AOZORA_WORKS_GZ)?,
             })
         })

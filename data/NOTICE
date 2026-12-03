@@ -1458,3 +1458,8 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Generated Japanese text
+=======================
+
+The generated Japanese sentences, phrases and passages (`ja_gen_*.tsv.gz`) were written for this project with an LLM (Anthropic Claude) from the settings in `gen_settings.tsv.gz`, reviewed by automatic checks and a manual sample, and use the same license as the repository.

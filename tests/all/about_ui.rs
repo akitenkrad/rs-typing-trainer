@@ -91,6 +91,15 @@ fn about_reports_the_configured_benchmark_series() {
 }
 
 #[test]
+fn about_lists_generated_japanese_text() {
+    let english = without_whitespace(&all_scrolled_text(Lang::En, 120, 40));
+    let japanese = without_whitespace(&all_scrolled_text(Lang::Ja, 120, 40));
+
+    assert!(english.contains(&without_whitespace("LLM-generated Japanese text — MIT, like this repository")));
+    assert!(japanese.contains(&without_whitespace("LLM生成の日本語文 — リポジトリと同じ MIT")));
+}
+
+#[test]
 fn about_keeps_the_hint_on_the_last_inner_row() {
     for lang in [Lang::En, Lang::Ja] {
         for (width, height) in [(80, 24), (120, 40)] {

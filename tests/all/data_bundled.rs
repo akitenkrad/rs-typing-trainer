@@ -1,5 +1,5 @@
 use rs_typing_trainer::config::DataConfig;
-use rs_typing_trainer::data::{DataCatalog, DataKind, Tier, TrainingDataSource};
+use rs_typing_trainer::data::{DataCatalog, DataKind, PromptSource, Tier, TrainingDataSource};
 use rs_typing_trainer::engine::judge::{Judge, JudgeResult};
 use rs_typing_trainer::engine::romaji::RomajiJudge;
 use rs_typing_trainer::ui::bigtext::{BigTextSize, font};
@@ -7,8 +7,14 @@ use tempfile::TempDir;
 
 const BLOCKLIST_EN: &str = include_str!("../../tools/gen-data/blocklist_en.txt");
 const MANIFEST: &str = include_str!("../../data/manifest.toml");
+const SENTENCES_JA_GZ: &[u8] = include_bytes!("../../data/ja_sentences.tsv.gz");
+const PHRASES_JA_GZ: &[u8] = include_bytes!("../../data/ja_phrases.tsv.gz");
 const PASSAGES_JA_GZ: &[u8] = include_bytes!("../../data/ja_passages.tsv.gz");
 const AOZORA_WORKS_GZ: &[u8] = include_bytes!("../../data/aozora_works.tsv.gz");
+const GEN_SENTENCES_JA_GZ: &[u8] = include_bytes!("../../data/ja_gen_sentences.tsv.gz");
+const GEN_PHRASES_JA_GZ: &[u8] = include_bytes!("../../data/ja_gen_phrases.tsv.gz");
+const GEN_PASSAGES_JA_GZ: &[u8] = include_bytes!("../../data/ja_gen_passages.tsv.gz");
+const GEN_SETTINGS_GZ: &[u8] = include_bytes!("../../data/gen_settings.tsv.gz");
 
 fn gunzip_text(bytes: &[u8]) -> String {
     let mut text = String::new();
@@ -99,7 +105,10 @@ fn bundled_phrases_match_the_manifest_and_input_contracts() {
     let japanese = catalog.fixed_items(DataKind::JapanesePhrase);
 
     assert_eq!(english.len(), manifest_count("en_phrases.tsv.gz"));
-    assert_eq!(japanese.len(), manifest_count("ja_phrases.tsv.gz"));
+    assert_eq!(
+        japanese.len(),
+        manifest_count("ja_phrases.tsv.gz") + manifest_count("ja_gen_phrases.tsv.gz")
+    );
     for row in english {
         let length = row.text.chars().count();
         assert!((10..=29).contains(&length), "English phrase has {length} characters: {}", row.text);
@@ -120,6 +129,126 @@ fn bundled_phrases_match_the_manifest_and_input_contracts() {
         assert!(guide_is_accepted(reading), "untypable Japanese phrase: {}\t{reading}", row.text);
         assert_eq!(row.tier, Tier::Core);
     }
+}
+
+#[test]
+fn generated_japanese_data_meets_the_bundled_contract() {
+    let settings = gunzip_text(GEN_SETTINGS_GZ);
+    let setting_ids = settings
+        .lines()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            assert_eq!(fields.len(), 7, "generated setting needs seven fields: {line}");
+            assert!(!fields[1].is_empty() && !fields[2].is_empty());
+            fields[0].to_owned()
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(setting_ids.len(), manifest_count("gen_settings.tsv.gz"));
+
+    let existing_sentences = gunzip_text(SENTENCES_JA_GZ)
+        .lines()
+        .map(|line| line.split('\t').next().unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+    let existing_phrases = gunzip_text(PHRASES_JA_GZ)
+        .lines()
+        .map(|line| line.split('\t').next().unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+    let existing_phrase_readings = gunzip_text(PHRASES_JA_GZ)
+        .lines()
+        .map(|line| line.split('\t').nth(1).unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+    let existing_passages = gunzip_text(PASSAGES_JA_GZ)
+        .lines()
+        .map(|line| line.split('\t').next().unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+    let allowed_sentence_reading = |reading: &str| {
+        reading
+            .chars()
+            .all(|character| matches!(character, '\u{3041}'..='\u{3096}' | 'ー' | '、' | '。' | '「' | '」'))
+    };
+    for (name, bytes, existing, phrase) in [
+        ("ja_gen_sentences.tsv.gz", GEN_SENTENCES_JA_GZ, &existing_sentences, false),
+        ("ja_gen_phrases.tsv.gz", GEN_PHRASES_JA_GZ, &existing_phrases, true),
+        ("ja_gen_passages.tsv.gz", GEN_PASSAGES_JA_GZ, &existing_passages, false),
+    ] {
+        let text = gunzip_text(bytes);
+        assert_eq!(text.lines().count(), manifest_count(name));
+        let digest = rs_typing_trainer::bench::sha256_digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(digest, manifest_sha256(name));
+        let mut seen_texts = BTreeSet::new();
+        let mut seen_readings = BTreeSet::new();
+        for line in text.lines() {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            assert_eq!(fields.len(), 4, "generated row needs four fields: {line}");
+            let (surface, reading, setting_id, tier) = (fields[0], fields[1], fields[2], fields[3]);
+            assert_eq!(tier, "core", "{line}");
+            assert!(setting_ids.contains(setting_id), "unknown setting {setting_id}: {line}");
+            assert!(!existing.contains(surface), "generated row duplicates existing text: {surface}");
+            assert!(seen_texts.insert(surface), "duplicate generated text: {surface}");
+            assert!(seen_readings.insert(reading), "duplicate generated reading: {reading}");
+            assert_eq!(surface.matches('ー').count(), reading.matches('ー').count(), "{line}");
+            if phrase {
+                assert!(
+                    !existing_phrase_readings.contains(reading),
+                    "generated phrase duplicates existing reading: {reading}"
+                );
+                assert!(
+                    reading
+                        .chars()
+                        .all(|character| matches!(character, '\u{3041}'..='\u{3096}' | 'ー' | '！' | '？')),
+                    "{line}"
+                );
+            } else {
+                assert!(allowed_sentence_reading(reading), "{line}");
+            }
+            assert!(guide_is_accepted(reading), "untypable generated row: {line}");
+        }
+    }
+}
+
+#[test]
+fn generated_rows_follow_existing_rows_and_phrase_ranks_continue() {
+    let home = TempDir::new().unwrap();
+    let catalog = DataCatalog::load(&DataConfig::default(), home.path()).unwrap();
+    let existing_sentence_count = manifest_count("ja_sentences.tsv.gz");
+    let existing_phrase_count = manifest_count("ja_phrases.tsv.gz");
+    let existing_passage_count = manifest_count("ja_passages.tsv.gz");
+
+    let sentences = catalog.fixed_items(DataKind::JapaneseSentence);
+    assert_eq!(sentences.len(), existing_sentence_count + manifest_count("ja_gen_sentences.tsv.gz"));
+    assert!(
+        sentences[..existing_sentence_count]
+            .iter()
+            .all(|row| row.source_id.as_deref() != Some("G021"))
+    );
+    assert_eq!(sentences[existing_sentence_count].source_id.as_deref(), Some("G021"));
+    assert!(sentences[existing_sentence_count..].iter().all(|row| row.tier == Tier::Core));
+
+    let phrases = catalog.fixed_items(DataKind::JapanesePhrase);
+    assert_eq!(phrases.len(), existing_phrase_count + manifest_count("ja_gen_phrases.tsv.gz"));
+    let maximum_existing_rank = phrases[..existing_phrase_count].iter().filter_map(|row| row.rank).max().unwrap();
+    for (offset, row) in phrases[existing_phrase_count..].iter().enumerate() {
+        assert_eq!(row.rank, Some(maximum_existing_rank + offset + 1));
+        assert_eq!(row.tier, Tier::Core);
+    }
+
+    assert_eq!(
+        catalog.passages_ja().len(),
+        existing_passage_count + manifest_count("ja_gen_passages.tsv.gz")
+    );
+    assert!(
+        catalog.passages_ja()[..existing_passage_count]
+            .iter()
+            .all(|row| matches!(row.source, Some(PromptSource::Aozora { .. })))
+    );
+    assert!(
+        catalog.passages_ja()[existing_passage_count..]
+            .iter()
+            .all(|row| matches!(row.source, Some(PromptSource::Generated { .. })))
+    );
 }
 
 #[test]

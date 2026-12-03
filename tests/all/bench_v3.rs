@@ -549,8 +549,8 @@ fn every_bench_v3_stage_pool_stays_unchanged() {
             0x6794_8d55_9e3f_9ffa,
             0x09d3_2422_110d_1b2c,
             0xcd72_04b4_7be1_3d70,
-            0x2d18_be0e_f3e1_084d,
-            0x2539_3f02_ad15_58f2,
+            0xdef0_7ff2_927d_356b,
+            0xaa86_51a4_44e4_0850,
             0x6e43_177f_b746_e69d,
         ],
         "bench-v3 pool fingerprints: {actual:#018x?}"

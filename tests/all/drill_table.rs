@@ -637,15 +637,18 @@ fn the_table_fits_80_by_24_in_both_languages() {
 }
 
 #[test]
-fn every_bundled_japanese_passage_cites_its_work() {
+fn every_bundled_japanese_passage_has_its_source() {
     let data = catalog();
     assert!(rs_typing_trainer::data::has_bundled_japanese_passages());
     assert!(data.passages_ja().len() > 1_000);
     for passage in data.passages_ja() {
-        let Some(PromptSource::Aozora { title, .. }) = &passage.source else {
-            panic!("{passage:?}");
-        };
-        assert!(!title.is_empty(), "{passage:?}");
+        match &passage.source {
+            Some(PromptSource::Aozora { title, .. }) => assert!(!title.is_empty(), "{passage:?}"),
+            Some(PromptSource::Generated { setting_id, genre, genre_en }) => {
+                assert!(!setting_id.is_empty() && !genre.is_empty() && !genre_en.is_empty(), "{passage:?}")
+            }
+            source => panic!("passage has no bundled source: {source:?}: {passage:?}"),
+        }
     }
 }
 

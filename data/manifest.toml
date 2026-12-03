@@ -11,6 +11,9 @@ ja_phrases = "project-original phrases; 6-20 reading characters; no ASCII alphan
 en_sentences = "CC0; surrounding dialogue quotes removed; 30-90 characters; printable ASCII; unique; blocklist; all matching rows"
 ja_sentences = "15-45 characters; allowed Japanese characters and punctuation; balanced quotes; no gaiji or unknown readings; at most 15 per work"
 ja_passages = "3-5 consecutive sentences of one paragraph, each meeting the ja_sentences conditions and overrides; joined without a separator; at most 160 characters; at most 8 per work, sampled with a fixed seed; unique; works listed in aozora_works.tsv.gz"
+ja_gen_sentences = "LLM-authored; generated-sentence format; exact text duplicates and character 3-gram Jaccard matches of 0.5 or more against bundled core and earlier accepted generated sentences removed; reviewed automatically and by manual sample"
+ja_gen_phrases = "LLM-authored; Japanese phrase format; exact surface or reading duplicates and character 3-gram Jaccard matches of 0.5 or more against bundled core and earlier accepted generated phrases removed; reviewed automatically and by manual sample"
+ja_gen_passages = "LLM-authored; generated-passage format; exact bundled text duplicates and character 3-gram Jaccard matches of 0.5 or more against earlier accepted generated passages removed; reviewed automatically and by manual sample"
 
 [[inputs]]
 path = "aozora/selection.tsv"
@@ -2484,6 +2487,30 @@ sha256 = "e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc"
 path = "phrases/ja_phrases.tsv"
 sha256 = "8549db7ce2b51f73161a9237976cd1176822de9050efb6da66f199479a3efb31"
 
+[[inputs]]
+path = "generated/batch01/pilot_passages.tsv"
+sha256 = "fe7979d5dab0cb9c03ce8e07c462d01ba2574d13fcf52df1dde8358b76959cc2"
+
+[[inputs]]
+path = "generated/batch01/pilot_phrases.tsv"
+sha256 = "f06b0e389b0af7143340db5930b50a0b579482ae9ea874742283d72a58b78077"
+
+[[inputs]]
+path = "generated/batch01/pilot_sentences.tsv"
+sha256 = "07a85305a54dcb3e2a5338a64e0cb708675c7350be59fa80d5ff5eb98dd15bb6"
+
+[[inputs]]
+path = "generated/batch01/settings.tsv"
+sha256 = "448974ccd0ee213be25f7cb0f440f52ffdb43092228251dabec4bc341460ca75"
+
+[[inputs]]
+path = "generated/bundle.toml"
+sha256 = "cfae27ed839a71549f67b367d98dd76d0ca3375b9198e53cf3b3d8a1cdc64350"
+
+[[inputs]]
+path = "generated/reading_overrides.tsv"
+sha256 = "009bfdf9f373f3ef8490f68e948eac65cb9fd3f1b68ba1c93aeaf3e7074f6d76"
+
 [[outputs]]
 path = "en_words.tsv.gz"
 count = 20000
@@ -2527,7 +2554,7 @@ sha256 = "e809e2830de8bf30abfe5410ade29f5ad9e138be6a218b8f6e5377481d2f7a7a"
 [[outputs]]
 path = "NOTICE"
 count = 1
-sha256 = "00484f5d30b75231a9f46b855449b9edac4ca8f9c2b0845a3f34f3705baafb3f"
+sha256 = "2aac28de788c6c2b932417d9e30779e9af4d5de48e606211f36868885c9ef11d"
 
 [[outputs]]
 path = "font/shinonome12.bin.gz"
@@ -2543,3 +2570,23 @@ sha256 = "e92005dc7675271ab77a4b4513d51b2b3d70f85c6a0a3c2abc265c11d41462aa"
 path = "font/bizud-gothic.outl.gz"
 count = 7421
 sha256 = "6243b4154828031a5e4882908f641d569922de2b0c916ec0524d611f7f676f09"
+
+[[outputs]]
+path = "ja_gen_sentences.tsv.gz"
+count = 200
+sha256 = "3561902a1736fa1f45866038e745a149971d117aebad14c272780ba9ae6391bc"
+
+[[outputs]]
+path = "ja_gen_phrases.tsv.gz"
+count = 96
+sha256 = "fc3ab7dd97d01becc5b1b44001c06f97059508091bbbabcb697f072f07a385b8"
+
+[[outputs]]
+path = "ja_gen_passages.tsv.gz"
+count = 20
+sha256 = "e209e52df2e8c8787320ccd388563b91668b35721d0cf8a52886f68c6f42a780"
+
+[[outputs]]
+path = "gen_settings.tsv.gz"
+count = 20
+sha256 = "92ec00fc289c147308e29cef3bf6db8d8b0a93208ac9401a4561ed431249bfcf"

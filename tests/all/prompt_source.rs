@@ -93,18 +93,25 @@ fn assert_source_under_prompt(rows: &[String], label: &str, footer_hint: &str, m
 }
 
 #[test]
-fn japanese_sentence_shows_its_aozora_work_under_the_prompt() {
+fn japanese_sentence_shows_its_bundled_source_under_the_prompt() {
     for style in ["large", "normal"] {
         let app = start(ModeKind::Sentence, Lang::Ja, "ja", |config| {
             config.display.prompt_style = style.to_owned()
         });
         let prompt = app.game.as_ref().unwrap().current_prompt.clone();
-        let Some(PromptSource::Aozora { author, title, work_id }) = prompt.source.clone() else {
-            panic!("{style}: bundled Japanese sentence without a source: {prompt:?}");
+        let expected = match prompt.source.as_ref() {
+            Some(PromptSource::Aozora { author, title, work_id }) => {
+                assert_eq!(work_id.len(), 6, "{work_id}");
+                format!("{author}『{title}』（青空文庫）")
+            }
+            Some(PromptSource::Generated { setting_id, genre, .. }) => {
+                assert!(setting_id.starts_with('G'), "{setting_id}");
+                format!("生成文（{genre}）")
+            }
+            source => panic!("{style}: bundled Japanese sentence without a source: {source:?}: {prompt:?}"),
         };
-        assert_eq!(work_id.len(), 6, "{work_id}");
         let label = source_label(&app, Lang::Ja).unwrap();
-        assert_eq!(label, format!("{author}『{title}』（青空文庫）"));
+        assert_eq!(label, expected);
         for (width, height) in [(120, 40), (80, 24)] {
             let rows = render(&app, width, height);
             let output = screen(&rows);
@@ -127,13 +134,45 @@ fn japanese_sentence_source_follows_the_display_language() {
     let app = start(ModeKind::Sentence, Lang::En, "ja", |config| {
         config.display.prompt_style = "normal".to_owned()
     });
-    let Some(PromptSource::Aozora { author, title, .. }) = app.game.as_ref().unwrap().current_prompt.source.clone() else {
-        panic!("bundled Japanese sentence without a source");
+    let source = app.game.as_ref().unwrap().current_prompt.source.as_ref().unwrap();
+    let expected = match source {
+        PromptSource::Aozora { author, title, .. } => format!("{author}, \"{title}\" (Aozora Bunko)"),
+        PromptSource::Generated { genre_en, .. } => format!("Generated text ({genre_en})"),
+        source => panic!("unexpected bundled Japanese source: {source:?}"),
     };
     let label = source_label(&app, Lang::En).unwrap();
-    assert_eq!(label, format!("{author}, \"{title}\" (Aozora Bunko)"));
+    assert_eq!(label, expected);
     let rows = render(&app, 80, 24);
     assert_source_under_prompt(&rows, &label, "[ESC]Abort", "Combo");
+}
+
+#[test]
+fn generated_source_labels_are_localized() {
+    let source = PromptSource::Generated {
+        setting_id: "G028".to_owned(),
+        genre: "随筆".to_owned(),
+        genre_en: "Essay".to_owned(),
+    };
+
+    assert_eq!(source.label(Lang::Ja), "生成文（随筆）");
+    assert_eq!(source.label(Lang::En), "Generated text (Essay)");
+}
+
+#[test]
+fn generated_source_is_rendered_under_the_prompt_in_both_languages() {
+    for (lang, expected, footer) in [
+        (Lang::Ja, "生成文（随筆）", "[ESC]中断"),
+        (Lang::En, "Generated text (Essay)", "[ESC]Abort"),
+    ] {
+        let mut app = start(ModeKind::Sentence, lang, "ja", |config| config.display.prompt_style = "normal".to_owned());
+        app.game.as_mut().unwrap().current_prompt.source = Some(PromptSource::Generated {
+            setting_id: "G028".to_owned(),
+            genre: "随筆".to_owned(),
+            genre_en: "Essay".to_owned(),
+        });
+
+        assert_source_under_prompt(&render(&app, 80, 24), expected, footer, common::metrics_phrase(&app, lang));
+    }
 }
 
 #[test]
@@ -232,12 +271,18 @@ fn every_bundled_sentence_has_a_source() {
     let catalog = DataCatalog::load(&DataConfig::default(), home.path()).unwrap();
     for item in catalog.fixed_items(DataKind::JapaneseSentence) {
         let source = catalog.sentence_source(DataKind::JapaneseSentence, &item.text, item.reading.as_deref());
-        let Some(PromptSource::Aozora { work_id, author, title }) = source else {
-            panic!("no Aozora work for {:?}", item.key);
-        };
-        assert_eq!(Some(work_id), item.source_id.as_ref());
-        assert_eq!(Some(author), item.author.as_ref(), "{}", item.key);
-        assert!(!title.is_empty());
+        match source {
+            Some(PromptSource::Aozora { work_id, author, title }) => {
+                assert_eq!(Some(work_id), item.source_id.as_ref());
+                assert_eq!(Some(author), item.author.as_ref(), "{}", item.key);
+                assert!(!title.is_empty());
+            }
+            Some(PromptSource::Generated { setting_id, genre, genre_en }) => {
+                assert_eq!(Some(setting_id), item.source_id.as_ref());
+                assert!(!genre.is_empty() && !genre_en.is_empty());
+            }
+            source => panic!("no bundled source for {:?}: {source:?}", item.key),
+        }
     }
     for item in catalog.fixed_items(DataKind::EnglishSentence) {
         let source = catalog.sentence_source(DataKind::EnglishSentence, &item.text, None);
