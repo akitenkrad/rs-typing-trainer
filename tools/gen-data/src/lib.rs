@@ -4,10 +4,18 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+mod bundle;
+mod check;
 mod font;
 mod generate;
 mod passage;
 
+pub use bundle::{BundleGeneratedOptions, BundleGeneratedReport, bundle_generated};
+pub use check::{
+    CheckOptions, CheckReport, CoreRow, DEFAULT_WATCH_PHRASES, FormatFailure, GroupStats, KindSummary, NEAR_DUPLICATE_THRESHOLD, NearDuplicate,
+    PilotAnalysis, PilotInputs, PilotItem, PilotKind, PilotRow, ReadingMatch, StatGroup, WATCH_PHRASES_FILE, analyze, check_generated, core_rows,
+    kind_summary, parse_pilot_rows, parse_watch_phrases, render_report, render_summary,
+};
 pub use font::{
     BIZUD_ARCHIVE, BIZUD_ARCHIVE_SHA256, BdfGlyph, BizUdGenerationOptions, BizUdGenerationReport, FontGenerationOptions, FontGenerationReport,
     FontKind, OutlineCommand, OutlineFont, OutlineGlyph, SHINONOME_ARCHIVE, SHINONOME_ARCHIVE_SHA256, decode_outline_font, encode_outline_font,
@@ -17,7 +25,7 @@ pub use font::{
 pub use generate::{
     GenerationOptions, GenerationReport, JA_PASSAGES_FILTER, PassageGenerationOptions, PassageGenerationReport, aozora_works_from_selection,
     generate, generate_passages, prepare_english_phrase, prepare_english_sentence, prepare_japanese_phrases, render_aozora_works,
-    update_passage_manifest,
+    update_passage_manifest, valid_sentence_text_shape,
 };
 
 pub use passage::{

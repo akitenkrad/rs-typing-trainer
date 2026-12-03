@@ -4,7 +4,7 @@ use gen_data::{
     BizUdGenerationReport, FontGenerationOptions, FontKind, OutlineCommand, OutlineFont, OutlineGlyph, aozora_works_from_selection,
     decode_outline_font, encode_outline_font, extract_aozora, extract_english_body, generate_fonts, gzip_deterministic, jis_x0208_to_char,
     load_scowl_words, parse_bdf, prepare_english_phrase, prepare_english_sentence, prepare_japanese_phrases, render_aozora_works, stable_sample,
-    update_bizud_manifest, update_bizud_notice, update_shinonome_manifest, update_shinonome_notice,
+    update_bizud_manifest, update_bizud_notice, update_shinonome_manifest, update_shinonome_notice, valid_sentence_text_shape,
 };
 use gen_data::{
     JA_PASSAGE_MAX_CHARS, JA_PASSAGES_FILTER, JA_PASSAGES_PER_WORK, PassageSentence, chunk_run, merge_passages, render_ja_passages,
@@ -91,6 +91,11 @@ FFC0
 ENDCHAR
 ENDFONT
 "#;
+
+#[test]
+fn bundled_aozora_sentence_shape_still_rejects_long_vowel_marks() {
+    assert!(!valid_sentence_text_shape("朝のコーヒーを飲みながら、今日の予定を確かめた。"));
+}
 
 fn blank_bdf(width: u8, height: u8, encodings: &[u32]) -> String {
     let row = "0".repeat(usize::from(width).div_ceil(8) * 2);

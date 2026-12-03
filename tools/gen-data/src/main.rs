@@ -4,8 +4,9 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use clap::Parser;
 use gen_data::{
-    BizUdGenerationOptions, FontGenerationOptions, GenerationOptions, PassageGenerationOptions, generate, generate_bizud_font, generate_fonts,
-    generate_passages, update_bizud_manifest, update_bizud_notice, update_shinonome_manifest, update_shinonome_notice,
+    BizUdGenerationOptions, BundleGeneratedOptions, CheckOptions, FontGenerationOptions, GenerationOptions, PassageGenerationOptions,
+    bundle_generated, check_generated, generate, generate_bizud_font, generate_fonts, generate_passages, update_bizud_manifest, update_bizud_notice,
+    update_shinonome_manifest, update_shinonome_notice,
 };
 
 #[derive(Debug, Parser)]
@@ -28,14 +29,44 @@ struct Cli {
     /// Additional `aozora/` directory containing selection.tsv and zips/.
     #[arg(long)]
     extra_aozora: Option<PathBuf>,
+    /// Output directory (bundled data or fonts). Required except with --check-generated.
     #[arg(long)]
-    out: PathBuf,
+    out: Option<PathBuf>,
     #[arg(long, value_parser = parse_date)]
     date: Option<NaiveDate>,
     /// Write only `ja_passages.tsv.gz` (and reconcile its manifest entry);
     /// every other bundled file is left untouched.
     #[arg(long, requires = "input", conflicts_with_all = ["font_source", "bizud_source", "date", "font_notice", "font_manifest"])]
     passages_only: bool,
+    /// Check LLM-generated pilot data in this directory (pilot_*.tsv, watch_phrases.txt)
+    /// and write pilot_report.tsv and pilot_summary.md. Bundled data is not touched.
+    #[arg(long, conflicts_with_all = ["input", "extra_aozora", "out", "date", "font_source", "bizud_source", "font_notice", "font_manifest", "passages_only"])]
+    check_generated: Option<PathBuf>,
+    /// Bundle only the generated Japanese batches listed by bundle.toml.
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "input",
+            "extra_aozora",
+            "date",
+            "font_source",
+            "bizud_source",
+            "font_notice",
+            "font_manifest",
+            "passages_only",
+            "check_generated",
+            "data",
+            "report_out"
+        ]
+    )]
+    bundle_generated: Option<PathBuf>,
+    /// Bundled data directory read by --check-generated for its core rows.
+    #[arg(long, requires = "check_generated", default_value = "data")]
+    data: PathBuf,
+    /// Directory receiving the --check-generated reports
+    /// (default: tools/gen-data/target/regen-out).
+    #[arg(long, requires = "check_generated")]
+    report_out: Option<PathBuf>,
 }
 
 fn parse_date(value: &str) -> Result<NaiveDate, String> {
@@ -44,11 +75,45 @@ fn parse_date(value: &str) -> Result<NaiveDate, String> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(generated) = cli.check_generated {
+        let report = check_generated(&CheckOptions {
+            generated,
+            data: cli.data,
+            out: cli
+                .report_out
+                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/regen-out")),
+        })?;
+        for kind in &report.missing_files {
+            println!("Missing pilot file: {}", kind.file_name());
+        }
+        if report.watch_list_created {
+            println!("Created the default watch list");
+        }
+        println!("Checked rows: {}, format passed: {}", report.items, report.passed);
+        println!("Report: {}", report.report_path.display());
+        println!("Summary: {}", report.summary_path.display());
+        return Ok(());
+    }
+    let out = cli.out.clone().ok_or_else(|| anyhow::anyhow!("--out is required"))?;
+    if let Some(generated) = cli.bundle_generated {
+        let report = bundle_generated(&BundleGeneratedOptions {
+            generated,
+            out,
+            report_out: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/regen-out"),
+        })?;
+        println!("Generated Japanese sentences: {}", report.sentences);
+        println!("Generated Japanese phrases: {}", report.phrases);
+        println!("Generated Japanese passages: {}", report.passages);
+        println!("Generated settings: {}", report.settings);
+        println!("Excluded generated rows: {}", report.excluded);
+        println!("Excluded report: {}", report.excluded_path.display());
+        return Ok(());
+    }
     if cli.font_source.is_some() || cli.bizud_source.is_some() {
         let shinonome = if let Some(source) = cli.font_source.as_ref() {
             let report = generate_fonts(&FontGenerationOptions {
                 source: source.clone(),
-                out: cli.out.clone(),
+                out: out.clone(),
             })?;
             println!("12-dot glyphs: {}", report.dot12_glyphs);
             println!("16-dot glyphs: {}", report.dot16_glyphs);
@@ -61,7 +126,7 @@ fn main() -> Result<()> {
         let bizud = if let Some(source) = cli.bizud_source.as_ref() {
             let report = generate_bizud_font(&BizUdGenerationOptions {
                 source: source.clone(),
-                out: cli.out.clone(),
+                out: out.clone(),
             })?;
             println!("BIZ UD requested glyphs: {}", report.requested_glyphs);
             println!("BIZ UD glyphs: {}", report.glyphs);
@@ -82,10 +147,10 @@ fn main() -> Result<()> {
         }
         if let Some(manifest) = cli.font_manifest.as_ref() {
             if let Some((_, report)) = &shinonome {
-                update_shinonome_manifest(manifest, &cli.out, report)?;
+                update_shinonome_manifest(manifest, &out, report)?;
             }
             if let Some((_, report)) = &bizud {
-                update_bizud_manifest(manifest, &cli.out, report)?;
+                update_bizud_manifest(manifest, &out, report)?;
             }
         }
         return Ok(());
@@ -97,7 +162,7 @@ fn main() -> Result<()> {
         let report = generate_passages(&PassageGenerationOptions {
             input: cli.input.expect("clap requires --input with --passages-only"),
             extra_aozora: cli.extra_aozora,
-            out: cli.out,
+            out,
         })?;
         println!("Japanese passage works: {}", report.works);
         println!("Japanese passages: {}", report.passages);
@@ -114,7 +179,7 @@ fn main() -> Result<()> {
     let report = generate(&GenerationOptions {
         input,
         extra_aozora: cli.extra_aozora,
-        out: cli.out,
+        out,
         date: cli.date,
     })?;
     println!("English words: {}", report.en_words);
@@ -164,5 +229,24 @@ mod tests {
         assert!(cli.bizud_source.is_some());
         assert!(cli.font_notice.is_some());
         assert!(cli.font_manifest.is_some());
+    }
+
+    #[test]
+    fn generated_bundle_is_a_standalone_mode() {
+        let cli = Cli::try_parse_from(["gen-data", "--bundle-generated", "/tmp/generated", "--out", "/tmp/data"]).unwrap();
+
+        assert_eq!(cli.bundle_generated.as_deref(), Some(std::path::Path::new("/tmp/generated")));
+        assert!(
+            Cli::try_parse_from([
+                "gen-data",
+                "--bundle-generated",
+                "/tmp/generated",
+                "--input",
+                "/tmp/input",
+                "--out",
+                "/tmp/data",
+            ])
+            .is_err()
+        );
     }
 }

@@ -73,6 +73,40 @@ This mode needs only `aozora/selection.tsv` and `aozora/zips/` under the input d
 
 Check that each downloaded archive matches its SHA-256 in the `[[inputs]]` of `data/manifest.toml` before generating; remove any archive that does not match.
 
+## Checking generated Japanese data
+
+`generated/` holds LLM-generated Japanese pilot data: `pilot_sentences.tsv` (`text<TAB>reading<TAB>setting_id`), `pilot_phrases.tsv` (`surface<TAB>reading<TAB>setting_id`), and `pilot_passages.tsv` (`text<TAB>reading<TAB>setting_id`), without header lines. Check them with:
+
+```sh
+cargo run --release --manifest-path tools/gen-data/Cargo.toml -- \
+  --check-generated tools/gen-data/generated --data data/
+```
+
+This mode reads the bundled `tier=core` rows of `data/ja_sentences.tsv.gz` and `data/ja_phrases.tsv.gz` and writes only `target/regen-out/pilot_report.tsv` and `target/regen-out/pilot_summary.md` (`--report-out DIR` chooses another directory). It never writes to `data/`. A missing pilot file counts as empty. When `generated/watch_phrases.txt` (one expression per line) is missing, it is created with a default list.
+
+Generated sentences and each sentence in a generated passage may contain the U+30FC long-vowel mark (`ー`). The Aozora Bunko extraction conditions remain unchanged and still reject it.
+
+- Format: sentences and every `。`-terminated sentence of a passage get the sentence text and reading conditions; passages must also have 3–5 sentences and at most 160 characters; phrases get the phrase source conditions plus surface and reading uniqueness. Each failure reason is recorded.
+- Readings: the text is read with IPADIC under the sentence-reading rules (without ruby) and compared exactly with the LLM reading; phrases use the phrase comparison. Differences are reported per IPADIC token, and texts containing a token with reading `*` are counted separately.
+- Near duplicates: character 3-gram Jaccard coefficient of 0.5 or more, among generated rows and against the bundled core rows.
+- Phrasing: watch-list rates, the ten most frequent sentence endings (last two morphemes before `。`), and the ten most frequent adverbs, with the core Aozora sentences as a reference.
+- Characters and sounds: kanji ratio and youon, sokuon, and hatsuon per 100 reading characters, compared with the core Aozora sentences.
+
+## Bundling generated Japanese data
+
+`generated/bundle.toml` lists the batch directories to bundle. Files directly under `generated/`, including the original pilot files, are not selected unless a batch is listed. Bundle only the generated datasets with:
+
+```sh
+cargo run --release --manifest-path tools/gen-data/Cargo.toml -- \
+  --bundle-generated tools/gen-data/generated --out data/
+```
+
+For every listed batch, this mode reads `pilot_sentences.tsv`, `pilot_phrases.tsv`, `pilot_passages.tsv`, and `settings.tsv`. It keeps the LLM-authored reading, writes accepted rows in `setting_id` order with `tier=core`, and emits `ja_gen_sentences.tsv.gz`, `ja_gen_phrases.tsv.gz`, `ja_gen_passages.tsv.gz`, and the referenced rows of `gen_settings.tsv.gz`. The genre-to-English mapping is fixed in the generator; an unknown genre is an error.
+
+Rows are excluded in this order: the same format checks as `--check-generated`; exact duplicates against the existing bundled file or an earlier accepted generated row; and character 3-gram Jaccard similarity of at least 0.5. Near-duplicate phrases and sentences are compared with existing `tier=core` rows and earlier accepted generated rows; passages are compared with earlier accepted generated passages. Exclusions are written as `kind<TAB>setting_id<TAB>text<TAB>reason` to `target/regen-out/bundle_excluded.tsv`.
+
+`generated/reading_overrides.tsv` has the header `kind<TAB>text<TAB>reading`, where `kind` is `sentence`, `phrase`, or `passage`. A replacement reading is used before format checks, while `-` excludes the row with reason `override-excluded`. The bundling command records `bundle.toml`, the override file, and every selected batch input in `data/manifest.toml`; it also reconciles only the generated filters and outputs and the generated-text section of `data/NOTICE`. Gzip timestamps are zero and repeated runs are byte-for-byte deterministic. The full data generation command calls the same bundling function after writing its base outputs, so it retains the generated datasets, manifest entries, and NOTICE section.
+
 ## Review and overrides
 
 - `review/ja_words_top600.tsv`: surface, reading, rank, and ruby comparison result.

@@ -16,6 +16,7 @@ use lindera::segmenter::Segmenter;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
+use crate::bundle::{BundleGeneratedOptions, bundle_generated};
 use crate::passage::{JapanesePassage, PassageSentence, merge_passages, render_ja_passages, select_work_passages};
 use crate::{AozoraDocument, extract_aozora, extract_english_body, katakana_to_hiragana, load_scowl_words, stable_sample};
 
@@ -110,7 +111,7 @@ impl AsRef<str> for EnglishSentence {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct IpadicFields {
+pub(crate) struct IpadicFields {
     pos: usize,
     pos1: usize,
     base_form: usize,
@@ -118,7 +119,7 @@ struct IpadicFields {
 }
 
 impl IpadicFields {
-    fn from_segmenter(segmenter: &Segmenter) -> Result<Self> {
+    pub(crate) fn from_segmenter(segmenter: &Segmenter) -> Result<Self> {
         let schema = &segmenter.dictionary.metadata.dictionary_schema;
         let field = |name: &str| schema.get_custom_field_index(name).with_context(|| format!("IPADIC schema lacks {name}"));
         Ok(Self {
@@ -216,6 +217,14 @@ pub fn generate(options: &GenerationOptions) -> Result<GenerationReport> {
 
     let manifest = render_manifest(&options.input, options.extra_aozora.as_deref(), generated_date, &input_files, &outputs)?;
     write_if_changed(&options.out.join("manifest.toml"), &manifest)?;
+    let generated = Path::new(env!("CARGO_MANIFEST_DIR")).join("generated");
+    if generated.join("bundle.toml").exists() {
+        bundle_generated(&BundleGeneratedOptions {
+            generated,
+            out: options.out.clone(),
+            report_out: Path::new(env!("CARGO_MANIFEST_DIR")).join("target/regen-out"),
+        })?;
+    }
 
     Ok(GenerationReport {
         en_words: en_words.len(),
@@ -691,17 +700,101 @@ fn generate_japanese_sentences(
 
 /// The text conditions shared by sentences and the sentences of a passage:
 /// 15–45 characters, allowed characters only, ends with `。`, balanced quotes.
-pub(crate) fn valid_sentence_text_shape(text: &str) -> bool {
-    (15..=45).contains(&text.chars().count()) && valid_sentence_text(text) && balanced_quotes(text)
+pub fn valid_sentence_text_shape(text: &str) -> bool {
+    sentence_text_problems(text).is_empty()
 }
 
 /// The reading conditions shared by sentences and the sentences of a passage.
 pub(crate) fn valid_sentence_reading(text: &str, reading: &str) -> bool {
-    reading
-        .chars()
-        .all(|character| is_reading_character(character) || matches!(character, '、' | '。' | '「' | '」'))
-        && !reading.contains(['ゐ', 'ゑ'])
-        && reading.matches('ー').count() == text.matches('ー').count()
+    sentence_reading_problems(text, reading).is_empty()
+}
+
+/// Why a sentence text or reading fails the sentence conditions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SentenceProblem {
+    /// Character count outside 15–45.
+    Length(usize),
+    /// Characters outside the allowed set, in first-occurrence order.
+    ForbiddenCharacters(Vec<char>),
+    MissingFinalPeriod,
+    UnbalancedQuotes,
+    /// Reading characters other than hiragana, `ー`, and `、。「」`.
+    ReadingCharacters(Vec<char>),
+    /// The reading uses `ゐ` or `ゑ`.
+    ObsoleteKana,
+    /// The counts of `ー` in the text and in the reading differ.
+    LongVowelCount {
+        text: usize,
+        reading: usize,
+    },
+}
+
+/// Every reason `text` fails [`valid_sentence_text_shape`]; empty when it passes.
+pub(crate) fn sentence_text_problems(text: &str) -> Vec<SentenceProblem> {
+    sentence_text_problems_with_long_vowel_mark(text, false)
+}
+
+/// Every reason generated sentence text fails its conditions. Unlike bundled
+/// Aozora text, generated sentence text may contain U+30FC (`ー`).
+pub(crate) fn generated_sentence_text_problems(text: &str) -> Vec<SentenceProblem> {
+    sentence_text_problems_with_long_vowel_mark(text, true)
+}
+
+fn sentence_text_problems_with_long_vowel_mark(text: &str, allow_long_vowel_mark: bool) -> Vec<SentenceProblem> {
+    let mut problems = Vec::new();
+    let length = text.chars().count();
+    if !(15..=45).contains(&length) {
+        problems.push(SentenceProblem::Length(length));
+    }
+    let forbidden = distinct_chars(
+        text.chars()
+            .filter(|character| !is_sentence_text_character(*character) && !(allow_long_vowel_mark && *character == 'ー')),
+    );
+    if !forbidden.is_empty() {
+        problems.push(SentenceProblem::ForbiddenCharacters(forbidden));
+    }
+    if !text.ends_with('。') {
+        problems.push(SentenceProblem::MissingFinalPeriod);
+    }
+    if !balanced_quotes(text) {
+        problems.push(SentenceProblem::UnbalancedQuotes);
+    }
+    problems
+}
+
+/// Every reason `reading` fails [`valid_sentence_reading`]; empty when it passes.
+pub(crate) fn sentence_reading_problems(text: &str, reading: &str) -> Vec<SentenceProblem> {
+    let mut problems = Vec::new();
+    let forbidden = distinct_chars(
+        reading
+            .chars()
+            .filter(|character| !(is_reading_character(*character) || matches!(character, '、' | '。' | '「' | '」'))),
+    );
+    if !forbidden.is_empty() {
+        problems.push(SentenceProblem::ReadingCharacters(forbidden));
+    }
+    if reading.contains(['ゐ', 'ゑ']) {
+        problems.push(SentenceProblem::ObsoleteKana);
+    }
+    let text_long = text.matches('ー').count();
+    let reading_long = reading.matches('ー').count();
+    if text_long != reading_long {
+        problems.push(SentenceProblem::LongVowelCount {
+            text: text_long,
+            reading: reading_long,
+        });
+    }
+    problems
+}
+
+fn distinct_chars(characters: impl Iterator<Item = char>) -> Vec<char> {
+    let mut result = Vec::new();
+    for character in characters {
+        if !result.contains(&character) {
+            result.push(character);
+        }
+    }
+    result
 }
 
 fn generate_japanese_passages(
@@ -755,23 +848,20 @@ fn sentence_slices(body: &str) -> Vec<(usize, &str)> {
     result
 }
 
-fn valid_sentence_text(text: &str) -> bool {
-    text.ends_with('。')
-        && text.chars().all(|character| {
-            matches!(
-                character,
-                '\u{3041}'..='\u{3096}'
-                    | '\u{30a1}'..='\u{30fa}'
-                    | '\u{3400}'..='\u{4dbf}'
-                    | '\u{4e00}'..='\u{9fff}'
-                    | '\u{f900}'..='\u{faff}'
-                    | '々'
-                    | '、'
-                    | '。'
-                    | '「'
-                    | '」'
-            )
-        })
+fn is_sentence_text_character(character: char) -> bool {
+    matches!(
+        character,
+        '\u{3041}'..='\u{3096}'
+            | '\u{30a1}'..='\u{30fa}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '々'
+            | '、'
+            | '。'
+            | '「'
+            | '」'
+    )
 }
 
 fn balanced_quotes(text: &str) -> bool {
@@ -828,30 +918,54 @@ fn sentence_reading(
 }
 
 fn ipadic_reading(text: &str, segmenter: &Segmenter, fields: IpadicFields, preserve_particles: bool) -> Result<Option<String>> {
+    Ok(ipadic_read_tokens(text, segmenter, fields, preserve_particles)?
+        .iter()
+        .map(|token| token.reading.as_deref())
+        .collect())
+}
+
+/// One IPADIC token with the reading the sentence rules give it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReadToken {
+    pub surface: String,
+    pub pos: String,
+    /// Reading under the sentence rules: IPADIC `reading` in hiragana, the
+    /// written particles `は`/`へ`/`を`, and written punctuation kept as is.
+    /// `None` when IPADIC gives `*`.
+    pub reading: Option<String>,
+}
+
+/// Segments `text` and reads every token with the sentence rules. This is the
+/// single implementation of those rules; [`ipadic_reading`] concatenates it.
+pub(crate) fn ipadic_read_tokens(text: &str, segmenter: &Segmenter, fields: IpadicFields, preserve_particles: bool) -> Result<Vec<ReadToken>> {
     if text.is_empty() {
-        return Ok(Some(String::new()));
+        return Ok(Vec::new());
     }
-    let mut reading = String::new();
+    let mut result = Vec::new();
     let mut tokens = segmenter.segment(Cow::Borrowed(text))?;
     for token in &mut tokens {
         let surface = token.surface.to_string();
         if matches!(surface.as_str(), "、" | "。" | "「" | "」" | "！" | "？") {
-            reading.push_str(&surface);
+            result.push(ReadToken {
+                reading: Some(surface.clone()),
+                surface,
+                pos: "記号".to_owned(),
+            });
             continue;
         }
         let details = token.details();
-        let pos = detail(&details, fields.pos);
+        let pos = detail(&details, fields.pos).to_owned();
         let token_reading = detail(&details, fields.reading);
-        if token_reading == "*" {
-            return Ok(None);
-        }
-        if preserve_particles && pos == "助詞" && matches!(surface.as_str(), "は" | "へ" | "を") {
-            reading.push_str(&surface);
+        let reading = if token_reading == "*" {
+            None
+        } else if preserve_particles && pos == "助詞" && matches!(surface.as_str(), "は" | "へ" | "を") {
+            Some(surface.clone())
         } else {
-            reading.push_str(&katakana_to_hiragana(token_reading));
-        }
+            Some(katakana_to_hiragana(token_reading))
+        };
+        result.push(ReadToken { surface, pos, reading });
     }
-    Ok(Some(reading))
+    Ok(result)
 }
 
 fn generate_english_sentences(input: &Path, blocklist: &BTreeSet<String>) -> Result<Vec<EnglishSentence>> {
@@ -922,25 +1036,16 @@ fn parse_japanese_phrases(source: &str) -> Result<Vec<JapanesePhrase>> {
         ensure!(fields.len() == 2, "Japanese phrase line {line_number} must have two fields");
         let surface = fields[0];
         let reading = fields[1];
-        ensure!(!surface.is_empty(), "Japanese phrase line {line_number} has an empty surface");
-        ensure!(!reading.is_empty(), "Japanese phrase line {line_number} has an empty reading");
-        ensure!(
-            !surface.chars().any(|character| character.is_ascii_alphanumeric()
-                || character.is_ascii_punctuation()
-                || character.is_whitespace()
-                || matches!(character, '、' | '。')),
-            "Japanese phrase line {line_number} has a forbidden surface character"
-        );
-        ensure!(
-            reading
-                .chars()
-                .all(|character| matches!(character, '\u{3041}'..='\u{3096}' | 'ー' | '！' | '？')),
-            "Japanese phrase line {line_number} has a forbidden reading character"
-        );
-        ensure!(
-            (6..=20).contains(&reading.chars().count()),
-            "Japanese phrase line {line_number} reading must have 6-20 characters"
-        );
+        if let Some(problem) = phrase_row_problems(surface, reading).into_iter().next() {
+            let what = match problem {
+                PhraseProblem::EmptySurface => "has an empty surface",
+                PhraseProblem::EmptyReading => "has an empty reading",
+                PhraseProblem::SurfaceCharacters(_) => "has a forbidden surface character",
+                PhraseProblem::ReadingCharacters(_) => "has a forbidden reading character",
+                PhraseProblem::ReadingLength(_) => "reading must have 6-20 characters",
+            };
+            anyhow::bail!("Japanese phrase line {line_number} {what}");
+        }
         ensure!(surfaces.insert(surface), "Japanese phrase line {line_number} duplicates a surface");
         ensure!(readings.insert(reading), "Japanese phrase line {line_number} duplicates a reading");
         phrases.push(JapanesePhrase {
@@ -952,6 +1057,56 @@ fn parse_japanese_phrases(source: &str) -> Result<Vec<JapanesePhrase>> {
     ensure!(!phrases.is_empty(), "Japanese phrase source contains no rows");
     phrases.sort_by_key(|phrase| (phrase.reading.chars().count(), phrase.source_line));
     Ok(phrases)
+}
+
+/// Why one phrase row fails the phrase conditions (uniqueness aside).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PhraseProblem {
+    EmptySurface,
+    EmptyReading,
+    /// ASCII alphanumerics or punctuation, whitespace, or `、`/`。` in the surface.
+    SurfaceCharacters(Vec<char>),
+    /// Reading characters other than hiragana, `ー`, `！`, and `？`.
+    ReadingCharacters(Vec<char>),
+    /// Reading character count outside 6–20.
+    ReadingLength(usize),
+}
+
+/// Every reason one phrase row fails, in the order the source parser checks
+/// them; empty when the row passes. Uniqueness is checked across rows.
+pub(crate) fn phrase_row_problems(surface: &str, reading: &str) -> Vec<PhraseProblem> {
+    let mut problems = Vec::new();
+    if surface.is_empty() {
+        problems.push(PhraseProblem::EmptySurface);
+    }
+    if reading.is_empty() {
+        problems.push(PhraseProblem::EmptyReading);
+    }
+    let surface_forbidden = distinct_chars(surface.chars().filter(|character| {
+        character.is_ascii_alphanumeric() || character.is_ascii_punctuation() || character.is_whitespace() || matches!(character, '、' | '。')
+    }));
+    if !surface_forbidden.is_empty() {
+        problems.push(PhraseProblem::SurfaceCharacters(surface_forbidden));
+    }
+    let reading_forbidden = distinct_chars(
+        reading
+            .chars()
+            .filter(|character| !matches!(character, '\u{3041}'..='\u{3096}' | 'ー' | '！' | '？')),
+    );
+    if !reading_forbidden.is_empty() {
+        problems.push(PhraseProblem::ReadingCharacters(reading_forbidden));
+    }
+    let length = reading.chars().count();
+    if !reading.is_empty() && !(6..=20).contains(&length) {
+        problems.push(PhraseProblem::ReadingLength(length));
+    }
+    problems
+}
+
+/// The IPADIC comparison applied to authored phrase readings: both sides are
+/// compared after katakana is converted to hiragana.
+pub(crate) fn phrase_readings_match(authored: &str, ipadic: &str) -> bool {
+    katakana_to_hiragana(authored) == katakana_to_hiragana(ipadic)
 }
 
 fn render_japanese_phrases(phrases: &[JapanesePhrase]) -> String {
@@ -966,7 +1121,7 @@ fn compare_phrase_readings(phrases: &[JapanesePhrase], segmenter: &Segmenter, fi
     let mut mismatches = Vec::new();
     for phrase in phrases {
         let ipadic = ipadic_reading(&phrase.surface, segmenter, fields, true)?.unwrap_or_else(|| "*".to_owned());
-        if katakana_to_hiragana(&phrase.reading) != katakana_to_hiragana(&ipadic) {
+        if !phrase_readings_match(&phrase.reading, &ipadic) {
             mismatches.push(format!("{}\t{}\t{}\t{}", phrase.source_line, phrase.surface, phrase.reading, ipadic));
         }
     }
