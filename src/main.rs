@@ -14,7 +14,10 @@ use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
-use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement};
+use ratatui::crossterm::terminal::{
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
+};
 use ratatui::layout::{Alignment, Rect, Size};
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui_image::{Image as TerminalImage, Resize};
@@ -188,7 +191,7 @@ fn run_graphics_demo(
             None
         };
         let reason = detected.result.reason.text(lang);
-        terminal.draw(|frame| {
+        draw_synchronized(&mut terminal, &mut io::stdout(), |frame| {
             let frame_area = frame.area();
             if let Some(protocol) = protocol.as_ref() {
                 let total_height = rows.saturating_add(1);
@@ -271,7 +274,7 @@ fn run_replay_tui(
     let started = Instant::now();
     let result = (|| -> Result<()> {
         loop {
-            terminal.draw(|frame| ui::replay::render(frame, &replay, lang))?;
+            draw_synchronized(&mut terminal, &mut io::stdout(), |frame| ui::replay::render(frame, &replay, lang))?;
             if replay.should_exit() {
                 break;
             }
@@ -459,7 +462,7 @@ where
 {
     let mut last_tick = Instant::now();
     while !app.should_quit {
-        terminal.draw(|f| ui::render(f, &app))?;
+        draw_synchronized(terminal, &mut io::stdout(), |f| ui::render(f, &app))?;
 
         let timeout = TICK.checked_sub(last_tick.elapsed()).unwrap_or_else(|| Duration::from_millis(0));
         if event::poll(timeout)? {
@@ -514,6 +517,24 @@ fn init_terminal() -> Result<(Terminal<CrosstermBackend<io::Stdout>>, TerminalGu
     let backend = CrosstermBackend::new(stdout);
     let terminal = Terminal::new(backend)?;
     Ok((terminal, guard, release_events))
+}
+
+/// Draws one frame inside a synchronized update (DEC private mode 2026), so
+/// the terminal shows it only once the whole frame has arrived. Switching
+/// prompts redraws the large text and transmits new glyph images in one frame;
+/// without this the terminal could paint it half-written, which flickers.
+/// Terminals without the mode ignore both sequences.
+fn draw_synchronized<B: ratatui::backend::Backend, W: io::Write>(
+    terminal: &mut Terminal<B>,
+    out: &mut W,
+    render: impl FnOnce(&mut ratatui::Frame),
+) -> Result<(), B::Error> {
+    // The backend writes to the same stdout buffer, so these sequences stay in
+    // order around the frame. A failed write would also fail the draw itself.
+    let _ = execute!(out, BeginSynchronizedUpdate);
+    let result = terminal.draw(render).map(|_| ());
+    let _ = execute!(out, EndSynchronizedUpdate);
+    result
 }
 
 fn wait_for_key_release(pressed: &ratatui::crossterm::event::KeyEvent, limit: Duration) -> io::Result<()> {
@@ -814,5 +835,29 @@ mod terminal_cleanup_tests {
             .windows(needle.len())
             .position(|window| window == needle)
             .expect("escape sequence missing")
+    }
+}
+
+#[cfg(test)]
+mod synchronized_draw_tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::widgets::Paragraph;
+
+    use super::draw_synchronized;
+
+    #[test]
+    fn a_frame_is_wrapped_in_a_synchronized_update() {
+        let mut terminal = Terminal::new(TestBackend::new(10, 2)).unwrap();
+        let mut out = Vec::new();
+        let mut drew = false;
+        draw_synchronized(&mut terminal, &mut out, |frame| {
+            drew = true;
+            frame.render_widget(Paragraph::new("abc"), frame.area());
+        })
+        .unwrap();
+        assert!(drew);
+        assert_eq!(out, b"\x1b[?2026h\x1b[?2026l");
+        terminal.backend().assert_buffer_lines(["abc       ", "          "]);
     }
 }
