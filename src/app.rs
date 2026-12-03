@@ -821,6 +821,8 @@ impl App {
             InputEffect::Dropped => {}
             InputEffect::Correct => game.typed_index = game.session.position(),
             InputEffect::Mistype => {
+                // Advance mode moves the judge past a mistype; keep the caret with it.
+                game.typed_index = game.session.position();
                 game.mistypes_in_word += 1;
                 game.last_mistype_flash = Some(now);
                 game.last_mistype_char = key.typed.clone();
@@ -840,7 +842,7 @@ impl App {
                     progress: 0.0,
                 };
             }
-            InputEffect::Backspace => {}
+            InputEffect::Backspace => game.typed_index = game.session.position(),
         }
         Self::refresh_live_metrics(game, pause_ms);
     }
@@ -3125,6 +3127,9 @@ impl App {
                 game.typed_index = game.session.position();
             }
             InputEffect::Mistype => {
+                // Advance mode (forced by blind) moves the judge past a mistype;
+                // a caret left behind makes the next correct key look wrong.
+                game.typed_index = game.session.position();
                 game.mistypes_in_word += 1;
                 game.last_mistype_flash = Some(now);
                 game.last_mistype_char = Some(remapped.clone());
@@ -3163,6 +3168,7 @@ impl App {
         let Some(game) = self.game.as_mut() else { return };
         let elapsed = now.saturating_duration_since(game.started_at);
         if game.session.input_backspace_with_code(elapsed, Some("Backspace".to_owned())) != InputEffect::Dropped {
+            game.typed_index = game.session.position();
             Self::refresh_live_metrics(game, pause_ms);
             self.update_live_goal();
         }
