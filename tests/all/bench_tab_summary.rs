@@ -107,6 +107,11 @@ fn seed(lang: Lang) -> (TempDir, Config) {
 }
 
 fn v3_split_record(id: i64, day: u32, part: &str, form: u8, half_a_wpm: f64, half_b_wpm: f64) -> SessionRecord {
+    let duration_seconds = match part {
+        "ES" | "JS" => 52,
+        "PW" => 45,
+        _ => 60,
+    };
     let intervals_us = [(12_000_000.0 / half_a_wpm).round() as u64, (12_000_000.0 / half_b_wpm).round() as u64];
     let mut items = Vec::new();
     let mut keystrokes = Vec::new();
@@ -139,7 +144,7 @@ fn v3_split_record(id: i64, day: u32, part: &str, form: u8, half_a_wpm: f64, hal
     let mut record = SessionRecord::from_log(
         &Config::default(),
         rs_typing_trainer::engine::session::SessionLog {
-            duration_us: 4_000_000,
+            duration_us: duration_seconds * 1_000_000,
             items,
             keystrokes,
             ..Default::default()

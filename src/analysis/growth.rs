@@ -6,7 +6,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate};
 
 use crate::analysis::bench_v3::{
     BenchV3Change, BenchV3Group, BenchV3Reliability, classify_bench_v3_change, compute_bench_v3_group_reliability, compute_bench_v3_group_runs,
-    compute_bench_v3_metrics, compute_bench_v3_part_reliability, rolling_median_3,
+    compute_bench_v3_metrics, compute_bench_v3_part_reliability, is_current_bench_v3_analysis_record, rolling_median_3,
 };
 use crate::analysis::grades::Level;
 use crate::analysis::metrics::AnalysisSettings;
@@ -326,6 +326,7 @@ fn benchmark_v3_growth(records: &[SessionRecord], as_of: NaiveDate, pause_ms: u6
     for part in [BenchV3Part::EW, BenchV3Part::ES, BenchV3Part::JW, BenchV3Part::JS, BenchV3Part::PW] {
         let mut raw = records
             .iter()
+            .filter(|record| is_current_bench_v3_analysis_record(record))
             .filter(|record| {
                 record
                     .header

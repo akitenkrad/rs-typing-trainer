@@ -835,6 +835,10 @@ fn v3_chart_record(day: u32, part: &str, form: u8, wpm: f64) -> SessionRecord {
     row.log.keystrokes[1].t_us = 100_000 + interval_us;
     row.header.mode = "bench".into();
     row.header.bench_id = Some(format!("bench-v3/{part}/{form:02}"));
+    if part == "PW" {
+        row.header.duration_ms = 45_000;
+        row.log.duration_us = 45_000_000;
+    }
     row
 }
 

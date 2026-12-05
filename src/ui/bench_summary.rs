@@ -11,7 +11,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::analysis::bench_summary::{BenchChange, BenchMetric, BenchmarkRunAnalysis, PracticeSuggestion, WeakFingerReason};
 use crate::analysis::bench_v3::{
     BenchV3Group, compute_bench_v3_group_metrics, compute_bench_v3_group_reliability, compute_bench_v3_group_runs, compute_bench_v3_metrics,
-    compute_bench_v3_part_reliability, previous_effective_wpm_delta,
+    compute_bench_v3_part_reliability, is_current_bench_v3_analysis_record, previous_effective_wpm_delta,
 };
 use crate::analysis::grades::{Component, Level};
 use crate::app::App;
@@ -76,6 +76,9 @@ fn render_v3_text(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         Lang::Ja => row("パート", ["主 WPM", "テンポ", "正確さ", "誤差", "前回"]),
     })];
     for record in &app.bench_summary_current {
+        if !is_current_bench_v3_analysis_record(record) {
+            continue;
+        }
         let Some((part, _)) = record.header.bench_id.as_deref().and_then(crate::bench::parse_v3_bench_id) else {
             continue;
         };
@@ -184,14 +187,17 @@ fn group_line(summary: &crate::analysis::bench_v3::BenchV3GroupMetrics, previous
 }
 
 fn group_previous_delta(records: &[SessionRecord], current: &[SessionRecord], group: BenchV3Group, pause_ms: u64) -> Option<f64> {
-    let current_record = current.iter().find(|record| {
-        record
-            .header
-            .bench_id
-            .as_deref()
-            .and_then(crate::bench::parse_v3_bench_id)
-            .is_some_and(|(part, _)| group.parts().contains(&part))
-    })?;
+    let current_record = current
+        .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
+        .find(|record| {
+            record
+                .header
+                .bench_id
+                .as_deref()
+                .and_then(crate::bench::parse_v3_bench_id)
+                .is_some_and(|(part, _)| group.parts().contains(&part))
+        })?;
     let (_, form) = current_record.header.bench_id.as_deref().and_then(crate::bench::parse_v3_bench_id)?;
     let date = chrono::DateTime::parse_from_rfc3339(&current_record.header.finished_at)
         .ok()?

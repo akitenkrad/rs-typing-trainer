@@ -21,7 +21,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::analysis::bench_v3::{
     BenchV3Change, BenchV3Group, bench_v3_record_order, bench_v3_run_key, classify_bench_v3_change, compute_bench_v3_group_metrics,
-    compute_bench_v3_group_reliability, compute_bench_v3_group_runs, compute_bench_v3_metrics, rolling_median_3,
+    compute_bench_v3_group_reliability, compute_bench_v3_group_runs, compute_bench_v3_metrics, is_current_bench_v3_analysis_record, rolling_median_3,
 };
 use crate::analysis::grades::Direction;
 use crate::analysis::summary::SkillAxisValue;
@@ -321,6 +321,7 @@ pub fn app_view(app: &App) -> BenchSummaryView {
     if app
         .analysis_records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .any(|record| record.header.bench_id.as_deref().and_then(parse_v3_bench_id).is_some())
     {
         return v3_summary_view(app, &axes);
@@ -334,6 +335,7 @@ fn v3_summary_view(app: &App, axes: &[SkillAxisValue]) -> BenchSummaryView {
     let Some(latest) = app
         .analysis_records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .filter(|record| record.header.bench_id.as_deref().and_then(parse_v3_bench_id).is_some())
         .filter_map(|record| Some((bench_v3_record_order(record)?, record)))
         .max_by_key(|(order, _)| *order)
@@ -458,6 +460,7 @@ fn v3_summary_view(app: &App, axes: &[SkillAxisValue]) -> BenchSummaryView {
             let mut rows = app
                 .analysis_records
                 .iter()
+                .filter(|record| is_current_bench_v3_analysis_record(record))
                 .filter(|record| {
                     record
                         .header

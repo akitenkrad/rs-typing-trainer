@@ -178,11 +178,11 @@ fn v3_runs_warmup_then_five_scored_parts_with_fixed_conditions_and_restores_conf
 
     app.handle_key_at(key(KeyCode::Enter), origin + Duration::from_secs(16));
     let expected = [
-        (BenchV3Part::EW, 60),
-        (BenchV3Part::ES, 60),
-        (BenchV3Part::JW, 60),
-        (BenchV3Part::JS, 60),
-        (BenchV3Part::PW, 30),
+        (BenchV3Part::EW, BenchV3Part::EW.duration_seconds()),
+        (BenchV3Part::ES, BenchV3Part::ES.duration_seconds()),
+        (BenchV3Part::JW, BenchV3Part::JW.duration_seconds()),
+        (BenchV3Part::JS, BenchV3Part::JS.duration_seconds()),
+        (BenchV3Part::PW, BenchV3Part::PW.duration_seconds()),
     ];
     let mut base = origin + Duration::from_secs(20);
     for (index, (part, duration)) in expected.into_iter().enumerate() {
@@ -461,7 +461,13 @@ fn v3_summary_shows_parts_language_rollups_and_error_guidance_at_reference_sizes
         finish_current_part(&mut app, origin, 15, date);
         app.handle_key_at(key(KeyCode::Enter), origin + Duration::from_secs(16));
 
-        let durations = [60, 60, 60, 60, 30];
+        let durations = [
+            BenchV3Part::EW.duration_seconds(),
+            BenchV3Part::ES.duration_seconds(),
+            BenchV3Part::JW.duration_seconds(),
+            BenchV3Part::JS.duration_seconds(),
+            BenchV3Part::PW.duration_seconds(),
+        ];
         let mut part_started = origin + Duration::from_secs(20);
         for (index, duration) in durations.into_iter().enumerate() {
             start_current_part(&mut app, part_started, date);

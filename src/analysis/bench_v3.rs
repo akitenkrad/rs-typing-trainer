@@ -81,6 +81,22 @@ pub fn bench_v3_record_order(record: &SessionRecord) -> Option<(DateTime<Utc>, i
     Some((finished, record.header.id.unwrap_or(i64::MIN)))
 }
 
+/// Whether a bench-v3 record belongs to the current analysis series.
+///
+/// Only `PW` is split when its planned length changes. The record format has
+/// no separate planned-duration field, so the measured duration is rounded to
+/// the nearest second before comparing it with the current protocol.
+pub fn is_current_bench_v3_analysis_record(record: &SessionRecord) -> bool {
+    let Some((part, _)) = record.header.bench_id.as_deref().and_then(parse_v3_bench_id) else {
+        return false;
+    };
+    if part != BenchV3Part::PW {
+        return true;
+    }
+    let duration_ms = u64::try_from(record.header.duration_ms.max(0)).unwrap_or_default();
+    duration_ms.saturating_add(500) / 1_000 == BenchV3Part::PW.duration_seconds()
+}
+
 /// Measurement error estimated from split-half differences across runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BenchV3Reliability {
@@ -134,6 +150,7 @@ pub fn compute_bench_v3_group_metrics(records: &[SessionRecord], group: BenchV3G
     let expected = group.parts();
     let selected = records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .filter(|record| {
             record
                 .header
@@ -173,6 +190,9 @@ pub fn compute_bench_v3_group_metrics(records: &[SessionRecord], group: BenchV3G
 pub fn compute_bench_v3_group_runs(records: &[SessionRecord], group: BenchV3Group, pause_ms: u64) -> Vec<BenchV3GroupRun> {
     let mut grouped = BTreeMap::<(NaiveDate, u8), Vec<SessionRecord>>::new();
     for record in records {
+        if !is_current_bench_v3_analysis_record(record) {
+            continue;
+        }
         let Some((part, _)) = record.header.bench_id.as_deref().and_then(parse_v3_bench_id) else {
             continue;
         };
@@ -238,6 +258,7 @@ pub fn compute_bench_v3_reliability(differences: &[f64]) -> Option<BenchV3Reliab
 pub fn compute_bench_v3_part_reliability(records: &[SessionRecord], part: BenchV3Part, pause_ms: u64) -> Option<BenchV3Reliability> {
     let mut rows = records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .filter(|record| {
             record
                 .header
@@ -281,10 +302,14 @@ pub fn classify_bench_v3_change(delta_wpm: f64, mdc95_wpm: Option<f64>) -> Bench
 /// Difference in accuracy-adjusted speed from the preceding record of the
 /// same bench-v3 part. Parallel-form numbers do not split the series.
 pub fn previous_effective_wpm_delta(records: &[SessionRecord], current: &SessionRecord, pause_ms: u64) -> Option<f64> {
+    if !is_current_bench_v3_analysis_record(current) {
+        return None;
+    }
     let (current_part, _) = current.header.bench_id.as_deref().and_then(parse_v3_bench_id)?;
     let current_order = bench_v3_record_order(current)?;
     let previous = records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .filter(|record| {
             record
                 .header

@@ -141,6 +141,23 @@ fn bench_v3_is_generated_without_changing_the_active_series() {
 }
 
 #[test]
+fn bench_v3_part_durations_and_minimum_keystrokes_match_the_current_protocol() {
+    let expected = [
+        (BenchV3Part::W, 15, 282),
+        (BenchV3Part::EW, 60, 1_125),
+        (BenchV3Part::ES, 52, 975),
+        (BenchV3Part::JW, 60, 1_125),
+        (BenchV3Part::JS, 52, 975),
+        (BenchV3Part::PW, 45, 844),
+    ];
+
+    for (part, duration_seconds, minimum_keystrokes) in expected {
+        assert_eq!(part.duration_seconds(), duration_seconds, "{part:?} duration");
+        assert_eq!(part.minimum_keystrokes(), minimum_keystrokes, "{part:?} minimum keystrokes");
+    }
+}
+
+#[test]
 fn bench_v3_english_pools_hold_four_times_the_count_and_japanese_pools_every_row() {
     let (_home, data) = catalog();
     let expected_counts = [

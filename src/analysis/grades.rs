@@ -6,7 +6,9 @@ use std::sync::OnceLock;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::analysis::bench_v3::{BenchV3Group, BenchV3Metrics, bench_v3_record_order, bench_v3_run_key, compute_bench_v3_group_metrics};
+use crate::analysis::bench_v3::{
+    BenchV3Group, BenchV3Metrics, bench_v3_record_order, bench_v3_run_key, compute_bench_v3_group_metrics, is_current_bench_v3_analysis_record,
+};
 use crate::analysis::errors::diagnose_errors;
 use crate::analysis::metrics::AnalysisSettings;
 use crate::analysis::model::{ModelView, PlayerModel, build_player_model, session_language};
@@ -424,6 +426,7 @@ pub fn language_bench_records<'a>(records: &'a [SessionRecord], language: &str) 
     let group = v3_group(language);
     let mut v3 = records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .filter(|record| {
             record
                 .header
@@ -661,6 +664,7 @@ fn v3_language_records(records: &[SessionRecord], language: &str, at: Option<Dat
     let group = v3_group(language);
     records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .filter(|record| {
             record
                 .header
@@ -685,6 +689,9 @@ fn v3_grade_runs(records: &[SessionRecord], language: &str, pause_ms: u64) -> Ve
     let group = v3_group(language);
     let mut grouped = BTreeMap::<(NaiveDate, u8), Vec<SessionRecord>>::new();
     for record in records {
+        if !is_current_bench_v3_analysis_record(record) {
+            continue;
+        }
         let Some((part, _)) = record.header.bench_id.as_deref().and_then(parse_v3_bench_id) else {
             continue;
         };

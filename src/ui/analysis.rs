@@ -11,7 +11,7 @@ use ratatui::widgets::{Axis, Block, Borders, Chart, Clear, Dataset, GraphType, P
 use ratatui_image::Image;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::analysis::bench_v3::{BenchV3Group, BenchV3Metrics, bench_v3_record_order, bench_v3_run_key};
+use crate::analysis::bench_v3::{BenchV3Group, BenchV3Metrics, bench_v3_record_order, bench_v3_run_key, is_current_bench_v3_analysis_record};
 use crate::analysis::growth::BenchV3GrowthTarget;
 use crate::app::{AnalysisPeriod, App};
 use crate::bench::{BENCH_SERIES_V1, BENCH_SERIES_V2, BenchPart, BenchV3Part, is_preferred_bench_series, parse_bench_id, preferred_bench_series};
@@ -2308,6 +2308,7 @@ fn render_bench(frame: &mut Frame, app: &App, area: Rect) {
     if app
         .analysis_records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .any(|record| record.header.bench_id.as_deref().and_then(crate::bench::parse_v3_bench_id).is_some())
     {
         let title = match lang {
@@ -2535,6 +2536,7 @@ fn bench_v3_part_values(app: &App, part: BenchV3Part) -> Vec<f64> {
     let mut records = app
         .analysis_records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .filter(|record| {
             record
                 .header
@@ -2562,6 +2564,9 @@ fn bench_v3_part_values(app: &App, part: BenchV3Part) -> Vec<f64> {
 fn bench_v3_group_rows(app: &App, group: BenchV3Group) -> Vec<(BenchV3Metrics, bool)> {
     let mut runs = BTreeMap::<(NaiveDate, u8), Vec<crate::record::SessionRecord>>::new();
     for record in &app.analysis_records {
+        if !is_current_bench_v3_analysis_record(record) {
+            continue;
+        }
         let Some((part, _)) = record.header.bench_id.as_deref().and_then(crate::bench::parse_v3_bench_id) else {
             continue;
         };

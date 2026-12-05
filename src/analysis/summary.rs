@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Local, NaiveDate};
 
-use crate::analysis::bench_v3::{BenchV3Group, bench_v3_record_order, bench_v3_run_key, compute_bench_v3_group_metrics};
+use crate::analysis::bench_v3::{
+    BenchV3Group, bench_v3_record_order, bench_v3_run_key, compute_bench_v3_group_metrics, is_current_bench_v3_analysis_record,
+};
 use crate::analysis::metrics::{AnalysisSettings, DetailedMetrics, analyze_records};
 use crate::bench::{BenchPart, is_preferred_bench_series, parse_bench_id, parse_v3_bench_id, preferred_bench_series};
 use crate::config::{BenchSeries, Config};
@@ -144,6 +146,7 @@ pub fn generate_with_metrics(
 pub fn skill_axis_values(records: &[SessionRecord], layout: &KeyboardLayout, config: &Config) -> Vec<SkillAxisValue> {
     if records
         .iter()
+        .filter(|record| is_current_bench_v3_analysis_record(record))
         .any(|record| record.header.bench_id.as_deref().and_then(parse_v3_bench_id).is_some())
     {
         return v3_skill_axis_values(records, layout, config);
@@ -199,6 +202,9 @@ fn v3_skill_axis_values(records: &[SessionRecord], layout: &KeyboardLayout, conf
 fn v3_group_record_runs(records: &[SessionRecord], group: BenchV3Group) -> Vec<Vec<SessionRecord>> {
     let mut grouped = BTreeMap::<(NaiveDate, u8), Vec<SessionRecord>>::new();
     for record in records {
+        if !is_current_bench_v3_analysis_record(record) {
+            continue;
+        }
         let Some((part, _)) = record.header.bench_id.as_deref().and_then(parse_v3_bench_id) else {
             continue;
         };

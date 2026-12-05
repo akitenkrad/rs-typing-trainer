@@ -66,16 +66,18 @@ impl BenchV3Part {
     pub const fn duration_seconds(self) -> u64 {
         match self {
             Self::W => 15,
-            Self::PW => 30,
-            Self::EW | Self::ES | Self::JW | Self::JS => 60,
+            Self::ES | Self::JS => 52,
+            Self::PW => 45,
+            Self::EW | Self::JW => 60,
         }
     }
 
     pub const fn minimum_keystrokes(self) -> usize {
         match self {
             Self::W => 282,
-            Self::PW => 563,
-            Self::EW | Self::ES | Self::JW | Self::JS => 1_125,
+            Self::ES | Self::JS => 975,
+            Self::PW => 844,
+            Self::EW | Self::JW => 1_125,
         }
     }
 

@@ -3,7 +3,7 @@ use std::time::Duration;
 use rs_typing_trainer::analysis::analyze_with_pause;
 use rs_typing_trainer::analysis::bench_v3::{
     BenchV3Group, bench_v3_run_key, compute_bench_v3_group_metrics, compute_bench_v3_group_reliability, compute_bench_v3_group_runs,
-    compute_bench_v3_metrics, compute_bench_v3_part_reliability, previous_effective_wpm_delta,
+    compute_bench_v3_metrics, compute_bench_v3_part_reliability, is_current_bench_v3_analysis_record, previous_effective_wpm_delta,
 };
 use rs_typing_trainer::bench::BenchV3Part;
 use rs_typing_trainer::config::{Config, ErrorMode};
@@ -255,7 +255,99 @@ fn split_record(bench_id: &str, finished_at: &str, half_a_wpm: f64, half_b_wpm: 
         ],
     );
     sample.header.finished_at = finished_at.into();
+    if bench_id.starts_with("bench-v3/PW/") {
+        sample.header.duration_ms = 45_000;
+        sample.log.duration_us = 45_000_000;
+    }
     sample
+}
+
+fn with_duration(mut record: SessionRecord, duration_ms: i64) -> SessionRecord {
+    record.header.duration_ms = duration_ms;
+    record.log.duration_us = duration_ms.max(0) as u64 * 1_000;
+    record
+}
+
+#[test]
+fn current_pw_analysis_length_uses_duration_rounded_to_seconds() {
+    let current = split_record("bench-v3/PW/01", "2026-11-14T00:01:00Z", 60.0, 40.0);
+
+    assert!(is_current_bench_v3_analysis_record(&with_duration(current.clone(), 44_501)));
+    assert!(is_current_bench_v3_analysis_record(&with_duration(current.clone(), 45_499)));
+    assert!(!is_current_bench_v3_analysis_record(&with_duration(current.clone(), 30_003)));
+
+    let old_es = with_duration(split_record("bench-v3/ES/01", "2026-11-14T00:02:00Z", 60.0, 40.0), 60_000);
+    assert!(is_current_bench_v3_analysis_record(&old_es), "ES must not be split by duration");
+}
+
+#[test]
+fn transition_analysis_excludes_old_pw_from_runs_metrics_reliability_and_previous_delta() {
+    let old = with_duration(split_record("bench-v3/PW/01", "2026-11-12T00:01:00Z", 240.0, 20.0), 30_002);
+    let current_a = split_record("bench-v3/PW/02", "2026-11-13T00:01:00Z", 60.0, 40.0);
+    let current_b = split_record("bench-v3/PW/03", "2026-11-14T00:01:00Z", 60.0, 120.0);
+    let records = [old.clone(), current_a.clone(), current_b.clone()];
+
+    let runs = compute_bench_v3_group_runs(&records, BenchV3Group::Transition, 2_000);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.iter().map(|run| run.form).collect::<Vec<_>>(), [2, 3]);
+
+    let mixed = compute_bench_v3_group_metrics(&[old, current_a.clone()], BenchV3Group::Transition, 2_000).unwrap();
+    let current_only = compute_bench_v3_group_metrics(std::slice::from_ref(&current_a), BenchV3Group::Transition, 2_000).unwrap();
+    assert_eq!(mixed, current_only);
+
+    let group_reliability = compute_bench_v3_group_reliability(&records, BenchV3Group::Transition, 2_000).unwrap();
+    assert_eq!(group_reliability.sample_count, 2);
+    assert!((group_reliability.sem_wpm - 2.0_f64.sqrt() * 20.0).abs() < 1e-12);
+
+    let part_reliability = compute_bench_v3_part_reliability(&records, BenchV3Part::PW, 2_000).unwrap();
+    assert_eq!(part_reliability.sample_count, 2);
+    assert_eq!(previous_effective_wpm_delta(&records, &current_a, 2_000), None);
+    assert!(previous_effective_wpm_delta(&records, &current_b, 2_000).is_some());
+}
+
+#[test]
+fn old_pw_only_is_no_transition_data_but_old_and_new_sentence_lengths_both_count() {
+    let old_pw = with_duration(split_record("bench-v3/PW/01", "2026-11-10T00:05:00Z", 60.0, 40.0), 30_000);
+    assert!(compute_bench_v3_group_runs(std::slice::from_ref(&old_pw), BenchV3Group::Transition, 2_000).is_empty());
+    assert_eq!(
+        compute_bench_v3_group_metrics(std::slice::from_ref(&old_pw), BenchV3Group::Transition, 2_000),
+        None
+    );
+    assert_eq!(
+        compute_bench_v3_group_reliability(std::slice::from_ref(&old_pw), BenchV3Group::Transition, 2_000),
+        None
+    );
+
+    let records = [
+        with_duration(split_record("bench-v3/EW/01", "2026-11-10T00:01:00Z", 60.0, 40.0), 60_000),
+        with_duration(split_record("bench-v3/ES/01", "2026-11-10T00:02:00Z", 60.0, 40.0), 60_000),
+        with_duration(split_record("bench-v3/JW/01", "2026-11-10T00:03:00Z", 60.0, 40.0), 60_000),
+        with_duration(split_record("bench-v3/JS/01", "2026-11-10T00:04:00Z", 60.0, 40.0), 60_000),
+        with_duration(split_record("bench-v3/EW/02", "2026-11-11T00:01:00Z", 60.0, 40.0), 60_000),
+        with_duration(split_record("bench-v3/ES/02", "2026-11-11T00:02:00Z", 60.0, 40.0), 52_000),
+        with_duration(split_record("bench-v3/JW/02", "2026-11-11T00:03:00Z", 60.0, 40.0), 60_000),
+        with_duration(split_record("bench-v3/JS/02", "2026-11-11T00:04:00Z", 60.0, 40.0), 52_000),
+    ];
+    assert_eq!(compute_bench_v3_group_runs(&records, BenchV3Group::English, 2_000).len(), 2);
+    assert_eq!(compute_bench_v3_group_runs(&records, BenchV3Group::Japanese, 2_000).len(), 2);
+}
+
+#[test]
+fn old_pw_only_keeps_the_transition_skill_axis_in_its_no_records_state() {
+    let old_pw = with_duration(split_record("bench-v3/PW/01", "2026-11-10T00:05:00Z", 60.0, 40.0), 30_000);
+    let current_pw = split_record("bench-v3/PW/02", "2026-11-11T00:05:00Z", 60.0, 40.0);
+    let mut config = Config::default();
+    config.analysis.min_transition_n = 1;
+    let layout = builtin_layout("qwerty").unwrap();
+    let transition = |records: &[SessionRecord]| {
+        rs_typing_trainer::analysis::summary::skill_axis_values(records, &layout, &config)
+            .into_iter()
+            .find(|row| row.axis == SkillAxis::Transitions)
+            .unwrap()
+    };
+
+    assert_eq!(transition(std::slice::from_ref(&old_pw)).raw, None);
+    assert!(transition(&[old_pw, current_pw]).raw.is_some());
 }
 
 #[test]
