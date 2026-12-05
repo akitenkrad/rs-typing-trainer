@@ -242,10 +242,15 @@ fn every_available_cell_starts_with_its_mode_settings_and_prompts() {
                 PromptUnit::Passage if japanese => {
                     assert!(prompt.reading.is_some(), "{label}");
                     assert!(data.passages_ja().iter().any(|passage| passage.text == prompt.text), "{label}");
-                    let Some(PromptSource::Aozora { work_id, author, title }) = &prompt.source else {
-                        panic!("{label}: {:?}", prompt.source);
-                    };
-                    assert!(!work_id.is_empty() && !author.is_empty() && !title.is_empty(), "{label}");
+                    match &prompt.source {
+                        Some(PromptSource::Aozora { work_id, author, title }) => {
+                            assert!(!work_id.is_empty() && !author.is_empty() && !title.is_empty(), "{label}");
+                        }
+                        Some(PromptSource::Generated { setting_id, genre, genre_en }) => {
+                            assert!(!setting_id.is_empty() && !genre.is_empty() && !genre_en.is_empty(), "{label}");
+                        }
+                        other => panic!("{label}: {other:?}"),
+                    }
                 }
                 PromptUnit::Passage => {
                     assert!(!sentences_en.contains(&prompt.text), "{label}: a passage is not one sentence");

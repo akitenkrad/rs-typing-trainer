@@ -17,10 +17,10 @@ rs-typing-trainer は，決定的に生成した11種類の gzip 圧縮 TSV と�
 | `data/en_sentences.tsv.gz` | 19,705 | `text`，`tatoeba_id`，`tier` |
 | `data/ja_sentences.tsv.gz` | 7,394 | `text`，`reading`，`source_id`，`author`，`tier` |
 | `data/ja_passages.tsv.gz` | 2,204 | `text`，`reading`，`source_id`，`author`，`tier` |
-| `data/ja_gen_sentences.tsv.gz` | 200 | `text`，`reading`，`setting_id`，`tier` |
-| `data/ja_gen_phrases.tsv.gz` | 96 | `surface`，`reading`，`setting_id`，`tier` |
-| `data/ja_gen_passages.tsv.gz` | 20 | `text`，`reading`，`setting_id`，`tier` |
-| `data/gen_settings.tsv.gz` | 20 | `setting_id`，`genre`，`genre_en`，`register`，`narrator`，`scene`，`topic` |
+| `data/ja_gen_sentences.tsv.gz` | 6,973 | `text`，`reading`，`setting_id`，`tier` |
+| `data/ja_gen_phrases.tsv.gz` | 2,577 | `surface`，`reading`，`setting_id`，`tier` |
+| `data/ja_gen_passages.tsv.gz` | 700 | `text`，`reading`，`setting_id`，`tier` |
+| `data/gen_settings.tsv.gz` | 700 | `setting_id`，`genre`，`genre_en`，`register`，`narrator`，`scene`，`topic` |
 | `data/aozora_works.tsv.gz` | 526 | `source_id`，`author`，`title` |
 | `data/font/shinonome12.bin.gz` | 7,037字形 | 固定長バイナリレコード |
 | `data/font/shinonome16.bin.gz` | 7,037字形 | 固定長バイナリレコード |

@@ -94,7 +94,7 @@ Generated sentences and each sentence in a generated passage may contain the U+3
 
 ## Bundling generated Japanese data
 
-`generated/bundle.toml` lists the batch directories to bundle. Files directly under `generated/`, including the original pilot files, are not selected unless a batch is listed. Bundle only the generated datasets with:
+`generated/bundle.toml` lists the batch directories to bundle. Write the list on one line, for example `batches = ["batch01", "batch02"]`; the reader does not accept a list split across lines. Files directly under `generated/`, including the original pilot files, are not selected unless a batch is listed. Bundle only the generated datasets with:
 
 ```sh
 cargo run --release --manifest-path tools/gen-data/Cargo.toml -- \
