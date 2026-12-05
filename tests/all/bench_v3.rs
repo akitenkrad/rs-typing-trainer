@@ -141,7 +141,7 @@ fn bench_v3_is_generated_without_changing_the_active_series() {
 }
 
 #[test]
-fn bench_v3_stage_pools_hold_the_first_four_times_the_count_in_sha_order() {
+fn bench_v3_english_pools_hold_four_times_the_count_and_japanese_pools_every_row() {
     let (_home, data) = catalog();
     let expected_counts = [
         (BenchV3Part::W, vec![45]),
@@ -155,7 +155,7 @@ fn bench_v3_stage_pools_hold_the_first_four_times_the_count_in_sha_order() {
         assert_eq!(pools.iter().map(|pool| pool.count).collect::<Vec<_>>(), counts, "{part:?}");
         for pool in &pools {
             let matching = matching_core_rows(&data, pool.kind);
-            let expected = if part == BenchV3Part::W {
+            let expected = if matches!(part, BenchV3Part::W | BenchV3Part::JW | BenchV3Part::JS) {
                 matching
             } else {
                 matching.min(4 * pool.count)
@@ -549,8 +549,8 @@ fn every_bench_v3_stage_pool_stays_unchanged() {
             0x6794_8d55_9e3f_9ffa,
             0x09d3_2422_110d_1b2c,
             0xcd72_04b4_7be1_3d70,
-            0x99fc_5d1a_be6a_9338,
-            0x4b51_495e_527f_86a6,
+            0x2ea4_873b_738b_17ed,
+            0xa38f_750f_9fab_c297,
             0x6e43_177f_b746_e69d,
         ],
         "bench-v3 pool fingerprints: {actual:#018x?}"

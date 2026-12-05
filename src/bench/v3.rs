@@ -228,7 +228,8 @@ pub fn generate_v3_stage_pools_from_items(
     stage_pools(part, items, layout, geometry)
 }
 
-/// Each scored stage's pool holds up to this many times its prompt count.
+/// Each scored English stage's pool holds up to this many times its prompt
+/// count. Japanese stages use every matching core row instead.
 const POOL_FACTOR: usize = 4;
 
 fn stage_pools(part: BenchV3Part, items: &[DataItem], layout: &KeyboardLayout, geometry: &KeyboardGeometry) -> Vec<BenchV3StagePool> {
@@ -282,7 +283,7 @@ fn english_pool(kind: BenchV3StageKind, rows: Vec<&DataItem>, count: usize) -> B
 }
 
 fn japanese_pool(kind: BenchV3StageKind, rows: Vec<&DataItem>, count: usize) -> BenchV3StagePool {
-    let size = pool_size(rows.len(), count);
+    let size = rows.len();
     BenchV3StagePool {
         kind,
         count,
