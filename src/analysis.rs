@@ -36,6 +36,83 @@ pub mod summary;
 pub const METRICS_VERSION: i64 = 2;
 pub const IKI_PAUSE_THRESHOLD: Duration = Duration::from_secs(2);
 
+/// Item-start measurements shared by live goals, persisted records,
+/// judgments, trends, snapshots and the eight-axis summary.
+///
+/// Reaction starts at [`crate::engine::session::ItemLog::shown_us`] and ends
+/// at the item's first keystroke of any kind. First-key accuracy instead uses
+/// the first character keystroke, so a leading Backspace affects reaction but
+/// is not an accuracy attempt. Items without the relevant keystroke are
+/// omitted from that measurement.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReactionMetrics {
+    pub times_us: Vec<u64>,
+    pub times_ms: Vec<f64>,
+    pub median_ms: Option<f64>,
+    pub first_char_correct: u64,
+    pub first_char_total: u64,
+    pub first_char_accuracy: Option<f64>,
+}
+
+pub fn reaction_metrics(log: &SessionLog) -> ReactionMetrics {
+    reaction_metrics_for_items(log, |_| true)
+}
+
+pub(crate) fn reaction_metrics_for_items(log: &SessionLog, include: impl Fn(&crate::engine::session::ItemLog) -> bool) -> ReactionMetrics {
+    let mut first_keys = HashMap::new();
+    let mut first_char_keys = HashMap::new();
+    for key in &log.keystrokes {
+        first_keys.entry(key.item_idx).or_insert(key);
+        if key.kind == KeystrokeKind::Char {
+            first_char_keys.entry(key.item_idx).or_insert(key);
+        }
+    }
+    let mut times_us = Vec::new();
+    let mut times_ms = Vec::new();
+    let mut first_char_correct = 0_u64;
+    let mut first_char_total = 0_u64;
+    for item in &log.items {
+        if !include(item) {
+            continue;
+        }
+        if let Some(first) = first_keys.get(&item.idx) {
+            let reaction_us = first.t_us.saturating_sub(item.shown_us);
+            times_us.push(reaction_us);
+            times_ms.push(reaction_us as f64 / 1_000.0);
+        }
+        if let Some(first_char) = first_char_keys.get(&item.idx) {
+            first_char_total += 1;
+            first_char_correct += u64::from(first_char.correct);
+        }
+    }
+    let median_ms = reaction_median_ms(&times_ms);
+    let first_char_accuracy = (first_char_total > 0).then(|| first_char_correct as f64 / first_char_total as f64);
+    ReactionMetrics {
+        times_us,
+        times_ms,
+        median_ms,
+        first_char_correct,
+        first_char_total,
+        first_char_accuracy,
+    }
+}
+
+/// Median used for every reaction series, with interpolation for an even
+/// number of items (the same definition as the result screen's p50).
+pub fn reaction_median_ms(times_ms: &[f64]) -> Option<f64> {
+    if times_ms.is_empty() {
+        return None;
+    }
+    let mut sorted = times_ms.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let middle = sorted.len() / 2;
+    Some(if sorted.len().is_multiple_of(2) {
+        (sorted[middle - 1] + sorted[middle]) / 2.0
+    } else {
+        sorted[middle]
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DiagnosisOptions {
     pub model: AnalysisSettings,
@@ -164,13 +241,15 @@ pub fn analyze_with_pause(log: &SessionLog, pause_threshold: Duration) -> Analys
         (raw_correct_chars, raw_total_chars, raw_total_chars.saturating_sub(raw_correct_chars))
     };
 
-    let mut reaction_times = Vec::new();
+    let reaction = reaction_metrics(log);
+    let reaction_times = reaction
+        .times_ms
+        .iter()
+        .map(|milliseconds| Duration::from_secs_f64(*milliseconds / 1_000.0))
+        .collect::<Vec<_>>();
     let mut intervals = Vec::new();
     for item in &log.items {
         let keys: Vec<_> = log.keystrokes.iter().filter(|key| key.item_idx == item.idx).collect();
-        if let Some(first) = keys.first() {
-            reaction_times.push(Duration::from_micros(first.t_us.saturating_sub(item.shown_us)));
-        }
         for pair in keys.windows(2) {
             let interval = Duration::from_micros(pair[1].t_us.saturating_sub(pair[0].t_us));
             if interval <= pause_threshold {

@@ -892,6 +892,20 @@ fn trend_charts_draw_every_benchmark_version_as_one_series() {
 }
 
 #[test]
+fn reaction_trend_uses_each_sessions_reaction_median_from_the_log() {
+    let mut first = record(1, 20.0);
+    first.log.keystrokes[0].t_us = first.log.items[0].shown_us + 180_000;
+    let mut second = record(2, 40.0);
+    second.log.keystrokes[0].t_us = second.log.items[0].shown_us + 320_000;
+
+    let spec = build_trend_data(&[first, second], MetricKind::Reaction, Lang::En).unwrap();
+    assert_eq!(
+        spec.series[0].points.iter().map(|point| point.value).collect::<Vec<_>>(),
+        vec![180.0, 320.0]
+    );
+}
+
+#[test]
 fn v3_trend_keeps_raw_runs_and_draws_the_rolling_three_mainline_separately_from_v2() {
     let mut records = Vec::new();
     for (day, wpm) in [(1, 60.0), (2, 120.0), (3, 180.0), (4, 240.0)] {

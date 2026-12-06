@@ -433,6 +433,8 @@ fn goal_label(kind: GoalKind, lang: Lang) -> &'static str {
         (GoalKind::WeakTransition, Lang::Ja) => "対象遷移の平均（ms）",
         (GoalKind::Reach, Lang::En) => "Remote/home-row IKI ratio",
         (GoalKind::Reach, Lang::Ja) => "遠い段/ホーム段の IKI 比",
+        (GoalKind::Reaction, Lang::En) => "Median reaction (ms)",
+        (GoalKind::Reaction, Lang::Ja) => "初速の中央値（ms）",
     }
 }
 
@@ -479,7 +481,7 @@ fn format_delta(kind: GoalKind, delta: f64) -> String {
         GoalKind::Anticipation | GoalKind::Spelling => format!("{:.1}pt", delta * 100.0),
         GoalKind::Metronome | GoalKind::Preview | GoalKind::Reach => format!("{delta:.2}"),
         GoalKind::Pacer | GoalKind::Sprint => format!("{delta:.1} WPM"),
-        GoalKind::Recovery | GoalKind::WeakTransition => format!("{delta:.0} ms"),
+        GoalKind::Recovery | GoalKind::WeakTransition | GoalKind::Reaction => format!("{delta:.0} ms"),
         GoalKind::Overlap => format!("{delta:.0}pt"),
     }
 }

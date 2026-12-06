@@ -61,6 +61,7 @@ fn input(accuracy: f64, weakest: Component) -> MenuBuildInput {
         logged_keystrokes: 2_000,
         most_common_error: None,
         reach_percentile: None,
+        reaction_percentile: None,
         japanese_percentile: None,
         has_spelling_suggestion: false,
         endurance_break_recommended: false,
@@ -669,6 +670,33 @@ fn extra_weaknesses_enter_when_fewer_than_two_candidates_remain_after_maintenanc
 }
 
 #[test]
+fn reaction_weakness_uses_the_strict_25th_percentile_boundary() {
+    let states = all_in_maintenance_except(&["preview.wide"]);
+    let mut below = input(97.0, Component::Preview);
+    below.reaction_percentile = Some(24.9);
+    let menu = build_menu(bundled_catalog().unwrap(), &below, &MenuConfig::default(), &[], &states).unwrap();
+    assert_eq!(primary_id(&menu, MenuRole::PrimaryA), "reaction.quick");
+
+    let mut boundary = input(97.0, Component::Preview);
+    boundary.reaction_percentile = Some(25.0);
+    let menu = build_menu(bundled_catalog().unwrap(), &boundary, &MenuConfig::default(), &[], &states).unwrap();
+    assert!(menu.steps.iter().all(|step| step.prescription_id != "reaction.quick"));
+}
+
+#[test]
+fn reaction_weakness_enters_with_two_candidates_only_when_weaker_than_every_grade() {
+    let mut weaker = input(97.0, Component::Preview);
+    weaker.reaction_percentile = Some(10.0);
+    let menu = build_menu(bundled_catalog().unwrap(), &weaker, &MenuConfig::default(), &[], &BTreeMap::new()).unwrap();
+    assert_eq!(primary_id(&menu, MenuRole::PrimaryA), "reaction.quick");
+
+    let mut not_weaker = input(97.0, Component::Preview);
+    not_weaker.reaction_percentile = Some(20.0);
+    let menu = build_menu(bundled_catalog().unwrap(), &not_weaker, &MenuConfig::default(), &[], &BTreeMap::new()).unwrap();
+    assert!(menu.steps.iter().all(|step| step.prescription_id != "reaction.quick"));
+}
+
+#[test]
 fn removable_keyboard_assistance_puts_blind_fade_first() {
     // §4.1 4 (MYTASK-3621).
     let mut case = input(97.0, Component::Preview);
@@ -802,6 +830,7 @@ fn reference_basis_and_no_reference_note_for_prescriptions_outside_the_seven_com
     let catalog = bundled_catalog().unwrap();
     let basis = |id: &str| reference_basis(catalog.prescription(id).unwrap());
     assert_eq!(basis("reach.unlock"), ReferenceBasis::RawCheck);
+    assert_eq!(basis("reaction.quick"), ReferenceBasis::RawCheck);
     assert_eq!(basis("endurance.split"), ReferenceBasis::AssistedStep);
     assert_eq!(basis("japanese.spelling"), ReferenceBasis::NotJudged);
     assert_eq!(basis("blind.fade"), ReferenceBasis::NotJudged);

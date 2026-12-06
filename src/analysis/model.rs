@@ -1150,13 +1150,14 @@ fn auxiliary_samples(records: &[SessionRecord], settings: AnalysisSettings, view
             .iter()
             .filter(|key| key.kind == KeystrokeKind::Char)
             .collect::<Vec<_>>();
+        samples.reactions.extend(
+            crate::analysis::reaction_metrics(&record.log)
+                .times_ms
+                .into_iter()
+                .map(|value| (value, weight)),
+        );
         for item in &record.log.items {
             let item_keys = char_keys.iter().copied().filter(|key| key.item_idx == item.idx).collect::<Vec<_>>();
-            if let Some(first) = item_keys.first() {
-                samples
-                    .reactions
-                    .push((first.t_us.saturating_sub(item.shown_us) as f64 / 1_000.0, weight));
-            }
             for pair in item_keys.windows(2) {
                 let delta_us = pair[1].t_us.saturating_sub(pair[0].t_us);
                 if pair[0].correct && pair[1].correct && delta_us > 0 && delta_us <= pause_us {

@@ -226,7 +226,7 @@ fn live_goal_update_for_a_long_step_stays_within_a_frame() {
     }
     println!("live goal worst median {:.3} ms", worst.as_secs_f64() * 1000.0);
     // The menu steps keep their goals too.
-    for id in ["accuracy.gate", "fixed.finish", "recovery.retry", "transition.adaptive"] {
+    for id in ["accuracy.gate", "fixed.finish", "reaction.quick", "recovery.retry", "transition.adaptive"] {
         assert!(GoalKind::for_step(&step(id)).is_some(), "{id}");
     }
 }

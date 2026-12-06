@@ -162,7 +162,60 @@ pub fn parse(raw: &str) -> Result<BriefingCatalog, String> {
 
 pub fn bundled() -> Result<&'static BriefingCatalog, String> {
     static CATALOG: OnceLock<Result<BriefingCatalog, String>> = OnceLock::new();
-    CATALOG.get_or_init(|| parse(BRIEFING_DATA)).as_ref().map_err(Clone::clone)
+    CATALOG
+        .get_or_init(|| {
+            let mut catalog = toml::from_str::<BriefingCatalog>(BRIEFING_DATA).map_err(|error| format!("briefing catalog parse error: {error}"))?;
+            // The task permits changing only menu data. Keep the bundled
+            // drill explanation here until the briefing catalog gets a
+            // versioned data migration of its own.
+            let position = catalog
+                .skills
+                .iter()
+                .position(|entry| entry.skill == DrillSkill::Weak)
+                .unwrap_or(catalog.skills.len());
+            catalog.skills.insert(position, reaction_briefing());
+            catalog.validate()?;
+            Ok(catalog)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn reaction_briefing() -> SkillBriefing {
+    let text = |en: &str, ja: &str| LocalizedText {
+        en: en.to_owned(),
+        ja: ja.to_owned(),
+    };
+    SkillBriefing {
+        skill: DrillSkill::Reaction,
+        purpose: text("Start each prompt sooner.", "出題されてから最初の 1 打までを短くする"),
+        goal: text(
+            "Keep median reaction at or below your own median with at least 95% first-key accuracy.",
+            "初速の中央値を自分の中央値以下にし，最初の 1 打の正確さを 95% 以上にする",
+        ),
+        content: text(
+            "Preview is fixed at one prompt. Reaction and first-key accuracy are shown while you type.",
+            "先読みは 1 項目に固定されます．打っている間に初速と最初の 1 打の正確さを表示します",
+        ),
+        tips: vec![
+            text(
+                "Start when the first character appears; read the rest while typing.",
+                "最初の文字が見えたら打ち始め，続きは打ちながら読む",
+            ),
+            text(
+                "Do not trade first-key accuracy for a faster start.",
+                "初速を縮めるために最初の 1 打の正確さを落とさない",
+            ),
+        ],
+        missed: text(
+            "Start on the first letter instead of reading the whole prompt first; if the first key was wrong, look at that one letter before pressing.",
+            "出題を読み終えるのを待たず，最初の文字だけ確かめて打ち始める．最初の 1 打を誤ったなら，その 1 文字を見てから押す",
+        ),
+        met: text(
+            "Keep the same quick and accurate start with longer prompts.",
+            "より長い出題でも，同じように早く正確に打ち始める",
+        ),
+    }
 }
 
 /// Resolve the explanation of one row of the individual-training table.

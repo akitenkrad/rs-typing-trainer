@@ -60,7 +60,7 @@ The primary key is (`run_id`, `idx`), with `idx` starting at 1. Each finished st
 
 ### `skill_snapshots`
 
-The primary key is (`run_id`, `lang`, `component`, `source`). Each row stores the menu `date`, the series language `lang`, `component` (`speed`, `accuracy`, `rhythm`, `transition`, `preview`, `recovery`, `overlap`), `raw_value`, the observation count `n`, `source` (`check` or `check+steps`) and `corrected` (`1` when speed is the difficulty-corrected WPM). Only raw values are stored; grades and scores are computed on display. These rows are derived from keystroke logs and can be recreated with `stats --rebuild-skills`. See [Skill trends](analysis.md#skill-trends).
+The primary key is (`run_id`, `lang`, `component`, `source`). Each row stores the menu `date`, the series language `lang`, `component` (`speed`, `accuracy`, `rhythm`, `transition`, `preview`, `recovery`, `overlap`, `reaction`), `raw_value`, the observation count `n`, `source` (`check` or `check+steps`) and `corrected` (`1` when speed is the difficulty-corrected WPM). Reaction is in milliseconds and has no grade. Only raw values are stored; grades and scores are computed on display. These rows are derived from keystroke logs and can be recreated with `stats --rebuild-skills`. See [Skill trends](analysis.md#skill-trends).
 
 ### Prescription state in `meta`
 

@@ -80,6 +80,7 @@ fn rows() -> Vec<(DrillSkill, &'static str)> {
         (DrillSkill::Preview, "preview.wide"),
         (DrillSkill::Overlap, "overlap.burst"),
         (DrillSkill::Spelling, "japanese.spelling"),
+        (DrillSkill::Reaction, "reaction.quick"),
         (DrillSkill::Weak, "transition.adaptive"),
         (DrillSkill::Rhythm, "rhythm.metronome"),
         (DrillSkill::Burst, "fixed.finish"),
@@ -117,6 +118,8 @@ fn labels(kind: GoalKind, lang: Lang) -> (&'static str, &'static str) {
         (GoalKind::WeakTransition, Lang::Ja) => ("対象遷移", "対象遷移の平均（ms）"),
         (GoalKind::Reach, Lang::En) => ("Far/home IKI", "Remote/home-row IKI ratio"),
         (GoalKind::Reach, Lang::Ja) => ("遠い段/ホーム", "遠い段/ホーム段の IKI 比"),
+        (GoalKind::Reaction, Lang::En) => ("Median reaction", "Median reaction (ms)"),
+        (GoalKind::Reaction, Lang::Ja) => ("初速の中央値", "初速の中央値（ms）"),
     }
 }
 
@@ -395,6 +398,20 @@ fn play_and_check(app: &mut TestApp, kind: GoalKind, started: Instant, lang: Lan
         "{what}: headline {headline:?}:\n{}",
         rows.join("\n")
     );
+    if kind == GoalKind::Reaction {
+        let accuracy = if lang == Lang::Ja {
+            "最初の1打の正確さ"
+        } else {
+            "First-keyaccuracy"
+        };
+        let distribution = if lang == Lang::Ja {
+            "反応時間の分布"
+        } else {
+            "ReactionTimeDistribution"
+        };
+        assert!(text.contains(accuracy), "{what}: first-key accuracy:\n{}", rows.join("\n"));
+        assert!(text.contains(distribution), "{what}: reaction distribution:\n{}", rows.join("\n"));
+    }
     if !menu {
         let first = if lang == Lang::Ja {
             "この升目の初回です"

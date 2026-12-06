@@ -203,6 +203,7 @@ pub fn analyze_records_view(
     let mut spelling_choices = BTreeMap::<String, BTreeMap<String, u64>>::new();
 
     for record in records.iter().filter(|record| record.header.metrics_version > 0) {
+        reactions.extend(crate::analysis::reaction_metrics(&record.log).times_ms);
         let char_keys = record
             .log
             .keystrokes
@@ -211,9 +212,6 @@ pub fn analyze_records_view(
             .collect::<Vec<_>>();
         for item in &record.log.items {
             let item_keys = char_keys.iter().copied().filter(|key| key.item_idx == item.idx).collect::<Vec<_>>();
-            if let Some(first) = item_keys.first() {
-                reactions.push(first.t_us.saturating_sub(item.shown_us) as f64 / 1_000.0);
-            }
             collect_spelling_choices(item.reading.as_deref(), &item_keys, &mut spelling_choices);
             for pair in item_keys.windows(2) {
                 let delta_us = pair[1].t_us.saturating_sub(pair[0].t_us);
@@ -357,7 +355,7 @@ pub fn analyze_records_view(
         rows: group_rows(rows),
         iki_median_ms: median(&all_intervals),
         iki_cv: coefficient_of_variation(&all_intervals),
-        reaction_median_ms: median(&reactions),
+        reaction_median_ms: crate::analysis::reaction_median_ms(&reactions).unwrap_or_default(),
         correction_median_ms: median(&corrections),
         recovery_keys_median: (!recovery_keys.is_empty()).then(|| median(&recovery_keys)),
         post_error_three_error_rate: post_error_rate,

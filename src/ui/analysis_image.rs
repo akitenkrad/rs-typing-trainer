@@ -37,6 +37,7 @@ pub enum MetricKind {
     NetWpm,
     Accuracy,
     Iki,
+    Reaction,
 }
 
 #[derive(Clone, Debug)]
@@ -2118,6 +2119,7 @@ fn bench_v3_trend_series(records: &[SessionRecord], kind: MetricKind, lang: Lang
                         MetricKind::NetWpm => run.metrics.effective_wpm?,
                         MetricKind::Accuracy => run.metrics.accuracy * 100.0,
                         MetricKind::Iki => return None,
+                        MetricKind::Reaction => run.metrics.reaction_ms?,
                     };
                     Some(TrendPoint { date: run.date, value })
                 })
@@ -2166,7 +2168,8 @@ fn aggregate_trend(records: &[SessionRecord], kind: MetricKind, lang: Lang) -> B
         .any(|record| record.header.bench_id.as_deref().is_some_and(crate::bench::is_v3_bench_id));
     for record in records
         .iter()
-        .filter(|record| kind != MetricKind::Iki || record.header.metrics_version != 0)
+        .filter(|record| !matches!(kind, MetricKind::Iki | MetricKind::Reaction) || record.header.metrics_version != 0)
+        .filter(|record| kind != MetricKind::Reaction || crate::analysis::reaction_metrics(&record.log).median_ms.is_some())
         .filter(|record| !record.header.bench_id.as_deref().is_some_and(crate::bench::is_v3_bench_id))
     {
         let date = DateTime::parse_from_rfc3339(&record.header.finished_at)
@@ -2202,6 +2205,7 @@ pub(crate) fn metric_value(kind: MetricKind, record: &SessionRecord) -> f64 {
         MetricKind::NetWpm => record.header.net_wpm,
         MetricKind::Accuracy => record.header.accuracy * 100.0,
         MetricKind::Iki => record.header.iki_median_ms,
+        MetricKind::Reaction => crate::analysis::reaction_metrics(&record.log).median_ms.unwrap_or_default(),
     }
 }
 

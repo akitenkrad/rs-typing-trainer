@@ -45,7 +45,7 @@ fn bundled_catalog_contains_all_prescriptions_and_fixed_steps() {
     let catalog = bundled_catalog().unwrap();
 
     assert_eq!(catalog.version, "menu-v1");
-    assert_eq!(catalog.prescriptions.len(), 14);
+    assert_eq!(catalog.prescriptions.len(), 15);
     assert_eq!(catalog.fixed_steps.len(), 3);
     assert!(catalog.prescriptions.iter().all(|row| !row.levels.is_empty()));
     assert!(
@@ -60,6 +60,23 @@ fn bundled_catalog_contains_all_prescriptions_and_fixed_steps() {
             .iter()
             .flat_map(|row| &row.levels)
             .all(|level| !level.focus.en.is_empty() && !level.focus.ja.is_empty())
+    );
+}
+
+#[test]
+fn reaction_quick_has_three_fixed_preview_one_levels_and_no_alternate() {
+    let catalog = bundled_catalog().unwrap();
+    let reaction = catalog.prescription("reaction.quick").unwrap();
+
+    assert_eq!(reaction.component, rs_typing_trainer::practice::menu::MenuComponent::Reaction);
+    assert!(reaction.alternate.is_empty());
+    assert_eq!(
+        reaction
+            .levels
+            .iter()
+            .map(|level| (level.mode.as_str(), level.minutes, level.settings["session.preview_items"].as_integer()))
+            .collect::<Vec<_>>(),
+        vec![("words", 4, Some(1)), ("phrase", 4, Some(1)), ("sentence", 3, Some(1))]
     );
 }
 

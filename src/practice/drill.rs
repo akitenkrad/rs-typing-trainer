@@ -36,6 +36,7 @@ pub fn availability(cell: DrillCell) -> Availability {
         // MYTASK-3640: anticipation, look-ahead, rollover and spelling need
         // text that reads on: words, phrases, sentences and passages.
         (S::Anticipation | S::Preview | S::Overlap | S::Spelling, U::Word | U::Phrase | U::Sentence | U::Passage) => Existing,
+        (S::Reaction, U::Word | U::Phrase | U::Sentence) => Existing,
         (S::Weak, U::Ngram | U::Word) => Existing,
         (S::Weak, U::Phrase | U::Sentence) => Extended,
         (S::Rhythm, U::Word) => Existing,
@@ -73,6 +74,7 @@ pub fn is_setting_row(skill: DrillSkill) -> bool {
             | DrillSkill::Preview
             | DrillSkill::Overlap
             | DrillSkill::Spelling
+            | DrillSkill::Reaction
     )
 }
 
@@ -132,6 +134,7 @@ pub fn catalog_prescription(skill: DrillSkill) -> Option<&'static str> {
         DrillSkill::Preview => Some("preview.wide"),
         DrillSkill::Overlap => Some("overlap.burst"),
         DrillSkill::Spelling => Some("japanese.spelling"),
+        DrillSkill::Reaction => Some("reaction.quick"),
         _ => None,
     }
 }

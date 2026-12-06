@@ -61,6 +61,24 @@ fn reports_cold_and_cached_speed_chart_creation_time() {
 }
 
 #[test]
+fn reaction_trend_from_session_logs_stays_within_the_analysis_budget() {
+    let _guard = crate::perf_lock();
+    let records = (1..=30).flat_map(|day| (0..3).map(move |series| record(day, series))).collect::<Vec<_>>();
+    let started = Instant::now();
+    let spec = build_trend_data(&records, MetricKind::Reaction, rs_typing_trainer::i18n::Lang::En).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(spec.series.iter().map(|series| series.points.len()).sum::<usize>(), 90);
+    eprintln!(
+        "analysis reaction trend: 90 records={:.3} ms (debug_assertions={})",
+        elapsed.as_secs_f64() * 1_000.0,
+        cfg!(debug_assertions),
+    );
+    if !cfg!(debug_assertions) {
+        assert!(elapsed <= Duration::from_millis(8), "reaction trend {elapsed:?} exceeded 8 ms");
+    }
+}
+
+#[test]
 fn reports_cold_and_cached_radar_creation_time() {
     let _guard = crate::perf_lock();
     let graphics = GraphicsDetection {

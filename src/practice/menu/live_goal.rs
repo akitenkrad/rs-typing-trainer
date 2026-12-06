@@ -92,10 +92,13 @@ pub enum GoalKind {
     /// Unlock-keys row (`reach.unlock`): remote-row/home-row IKI ratio
     /// (`far-home-iki-ratio`) against the own median.
     Reach,
+    /// Reaction row (`reaction.quick`): median item-start reaction and first
+    /// character accuracy.
+    Reaction,
 }
 
 impl GoalKind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::AccuracyGate,
         Self::Anticipation,
         Self::Metronome,
@@ -109,6 +112,7 @@ impl GoalKind {
         Self::Spelling,
         Self::WeakTransition,
         Self::Reach,
+        Self::Reaction,
     ];
 
     /// The one place that maps a row of the table to its live goal. The
@@ -130,6 +134,7 @@ impl GoalKind {
             DrillSkill::Burst => Self::Sprint,
             DrillSkill::Endurance => Self::EnduranceSplit,
             DrillSkill::Unlock => Self::Reach,
+            DrillSkill::Reaction => Self::Reaction,
         })
     }
 
@@ -156,6 +161,7 @@ impl GoalKind {
             Self::Spelling => "japanese.spelling",
             Self::WeakTransition => "transition.adaptive",
             Self::Reach => "reach.unlock",
+            Self::Reaction => "reaction.quick",
         }
     }
 
@@ -169,6 +175,7 @@ impl GoalKind {
             Self::Preview => Some(MenuMetric::WordOnsetRatio),
             Self::Overlap => Some(MenuMetric::RolloverRate),
             Self::Reach => Some(MenuMetric::FarHomeIkiRatio),
+            Self::Reaction => Some(MenuMetric::ReactionMedianMs),
             Self::AccuracyGate | Self::Pacer | Self::EnduranceSplit | Self::Sprint | Self::Blind | Self::Spelling | Self::WeakTransition => None,
         }
     }
@@ -183,9 +190,14 @@ impl GoalKind {
     pub fn direction(self) -> Direction {
         match self {
             Self::AccuracyGate | Self::Pacer | Self::Sprint | Self::Blind | Self::Overlap | Self::Spelling => Direction::Higher,
-            Self::Anticipation | Self::Metronome | Self::EnduranceSplit | Self::Recovery | Self::Preview | Self::WeakTransition | Self::Reach => {
-                Direction::Lower
-            }
+            Self::Anticipation
+            | Self::Metronome
+            | Self::EnduranceSplit
+            | Self::Recovery
+            | Self::Preview
+            | Self::WeakTransition
+            | Self::Reach
+            | Self::Reaction => Direction::Lower,
         }
     }
 
@@ -329,7 +341,8 @@ impl LiveGoal {
             | GoalKind::Blind
             | GoalKind::Preview
             | GoalKind::Overlap
-            | GoalKind::Reach => setup.own_median,
+            | GoalKind::Reach
+            | GoalKind::Reaction => setup.own_median,
             GoalKind::Pacer => setup.pacer_target_wpm,
             GoalKind::EnduranceSplit | GoalKind::Spelling => condition.as_ref().and_then(|condition| condition.threshold),
             GoalKind::Sprint => setup.previous_runs.iter().copied().max_by(f64::total_cmp),
@@ -512,12 +525,38 @@ impl LiveGoal {
             GoalKind::Reach => {
                 measure.value = crate::analysis::summary::session_reach_ratio(record, layout, self.analysis);
             }
+            GoalKind::Reaction => {
+                let reaction = crate::analysis::reaction_metrics(&record.log);
+                measure.value = reaction.median_ms;
+                measure.reaction_items = reaction.times_ms.len() as u64;
+                measure.last_reaction_ms = reaction.times_ms.last().copied();
+                measure.first_key_correct = reaction.first_char_correct;
+                measure.first_key_total = reaction.first_char_total;
+                measure.first_key_accuracy = reaction.first_char_accuracy;
+                measure.first_key_miss = record
+                    .log
+                    .items
+                    .last()
+                    .and_then(|item| {
+                        record
+                            .log
+                            .keystrokes
+                            .iter()
+                            .find(|key| key.item_idx == item.idx && key.kind == KeystrokeKind::Char)
+                    })
+                    .is_some_and(|key| !key.correct);
+            }
         }
         if measure.met.is_none() {
             let line = measure.line.or(self.target);
             measure.met = match self.kind {
                 GoalKind::AccuracyGate | GoalKind::Pacer | GoalKind::Sprint => None,
                 GoalKind::EnduranceSplit => measure.value.zip(line).map(|(value, threshold)| value < threshold),
+                GoalKind::Reaction => measure
+                    .value
+                    .zip(line)
+                    .zip(measure.first_key_accuracy)
+                    .map(|((value, median), accuracy)| value <= median && accuracy >= PACER_ACCURACY_FLOOR),
                 kind => measure.value.zip(line).map(|(value, line)| match kind.direction() {
                     Direction::Higher => value >= line,
                     Direction::Lower => value <= line,
@@ -581,6 +620,12 @@ impl LiveGoal {
                 Some(threshold) if value >= threshold - 0.1 => Tone::Warning,
                 Some(_) => Tone::Bad,
             },
+            GoalKind::Reaction => match self.target {
+                None => Tone::Neutral,
+                Some(median) if value <= median => Tone::Good,
+                Some(median) if value <= median * 1.1 => Tone::Warning,
+                Some(_) => Tone::Bad,
+            },
             // The own-median rows and the transitions' estimate: off the
             // line is bad, within a tenth of it on the good side a warning.
             GoalKind::Recovery | GoalKind::Blind | GoalKind::Preview | GoalKind::Overlap | GoalKind::WeakTransition | GoalKind::Reach => {
@@ -628,6 +673,7 @@ impl LiveGoal {
             GoalKind::Spelling => (0.0, 1.0),
             GoalKind::WeakTransition => (0.0, line.unwrap_or(value).max(value).max(1.0) * 1.6),
             GoalKind::Reach => (0.0, line.map_or(2.0, |median| (median * 2.0).max(1.5)).max(value)),
+            GoalKind::Reaction => (0.0, line.map_or(1_000.0, |median| (median * 2.0).max(500.0)).max(value)),
         }
     }
 }
@@ -734,6 +780,14 @@ pub struct GoalMeasure {
     /// Weak transitions: each target typed so far with its session median
     /// (ms), its estimate and its intervals.
     pub transition_rows: Vec<(String, f64, Option<f64>, u64)>,
+    /// Reaction row: item starts, latest reaction, and first-character
+    /// accuracy. Backspace is excluded from the accuracy counts.
+    pub reaction_items: u64,
+    pub last_reaction_ms: Option<f64>,
+    pub first_key_correct: u64,
+    pub first_key_total: u64,
+    pub first_key_accuracy: Option<f64>,
+    pub first_key_miss: bool,
 }
 
 /// The goal together with what the screen shows of it.
@@ -791,6 +845,7 @@ impl LiveGoalState {
         let event = match self.goal.kind {
             GoalKind::Recovery => measure.recoveries > self.measure.recoveries,
             GoalKind::WeakTransition => measure.last_hit.is_some() && measure.transition_hits > self.measure.transition_hits,
+            GoalKind::Reaction => measure.reaction_items > self.measure.reaction_items,
             _ => false,
         };
         if event {

@@ -61,7 +61,7 @@ pub fn format_value(kind: GoalKind, value: f64) -> String {
         GoalKind::Recovery => format!("{value:+.0}"),
         GoalKind::Preview | GoalKind::Reach => format!("{value:.2}"),
         GoalKind::Overlap => format!("{value:.0}%"),
-        GoalKind::WeakTransition => format!("{value:.0}"),
+        GoalKind::WeakTransition | GoalKind::Reaction => format!("{value:.0}"),
     }
 }
 
@@ -73,7 +73,7 @@ fn format_delta(kind: GoalKind, delta: f64) -> String {
         GoalKind::Anticipation | GoalKind::Spelling => format!("{:.0}pt", delta * 100.0),
         GoalKind::Metronome | GoalKind::Preview | GoalKind::Reach => format!("{delta:.2}"),
         GoalKind::Pacer | GoalKind::Sprint => format!("{delta:.1} WPM"),
-        GoalKind::Recovery | GoalKind::WeakTransition => format!("{delta:.0} ms"),
+        GoalKind::Recovery | GoalKind::WeakTransition | GoalKind::Reaction => format!("{delta:.0} ms"),
         GoalKind::Overlap => format!("{delta:.0}pt"),
     }
 }
@@ -244,6 +244,11 @@ fn meter_text(goal: &LiveGoal, measure: &GoalMeasure, elapsed: Duration, lang: L
             label: if ja { "遠い段/ホーム" } else { "Far/home IKI" }.to_owned(),
             value: value.map_or_else(|| "-.--".to_owned(), |value| format!("{value:.2}")),
             target: median_text(goal.target.map(|median| format!("{median:.2}")), ja),
+        },
+        GoalKind::Reaction => MeterText {
+            label: if ja { "初速の中央値" } else { "Median reaction" }.to_owned(),
+            value: value.map_or_else(|| "--- ms".to_owned(), |value| format!("{value:.0} ms")),
+            target: median_text(goal.target.map(|median| format!("{median:.0} ms")), ja),
         },
     }
 }
@@ -686,6 +691,50 @@ pub fn render_note(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
                     format!("Remote rows (number, top, bottom) against the home row    Errors {mistypes}")
                 },
                 muted,
+            ));
+        }
+        GoalKind::Reaction => {
+            if let Some(latest) = measure.last_reaction_ms {
+                let latest_tone = match goal.target {
+                    Some(median) if latest <= median => Tone::Good,
+                    Some(median) if latest <= median * 1.1 => Tone::Warning,
+                    Some(_) => Tone::Bad,
+                    None => Tone::Neutral,
+                };
+                spans.push(Span::styled(
+                    if ja {
+                        format!("初速 {latest:.0} ms")
+                    } else {
+                        format!("Reaction {latest:.0} ms")
+                    },
+                    Style::default().fg(tone_color(latest_tone, theme)).add_modifier(Modifier::BOLD),
+                ));
+            }
+            if measure.first_key_miss {
+                spans.push(Span::styled(
+                    if ja { "  初打ミス" } else { "  First key miss" },
+                    Style::default().fg(theme.mistype).add_modifier(Modifier::BOLD),
+                ));
+            }
+            spans.push(Span::styled(if ja { "    最初の 1 打 " } else { "    First-key accuracy " }, muted));
+            let accuracy_tone = match measure.first_key_accuracy {
+                Some(value) if value >= PACER_ACCURACY_FLOOR => Tone::Good,
+                Some(_) => Tone::Bad,
+                None => Tone::Neutral,
+            };
+            spans.extend(bar_spans(
+                measure.first_key_accuracy,
+                (0.85, 1.0),
+                Some(PACER_ACCURACY_FLOOR),
+                12,
+                tone_color(accuracy_tone, theme),
+                theme,
+            ));
+            spans.push(Span::styled(
+                measure
+                    .first_key_accuracy
+                    .map_or_else(|| " --.-%".to_owned(), |value| format!(" {}", percent(value))),
+                Style::default().fg(tone_color(accuracy_tone, theme)),
             ));
         }
     }
@@ -1487,6 +1536,58 @@ pub fn result_report(app: &App, width: u16, theme: &Theme) -> Option<GoalReport>
                 } else {
                     "Remote/home-row IKI ratio"
                 },
+                measure.value.map_or_else(|| "--".to_owned(), |value| format_value(goal.kind, value)),
+            )
+        }
+        GoalKind::Reaction => {
+            let median_met = measure.value.zip(goal.target).map(|(value, median)| value <= median);
+            let accuracy_met = measure.first_key_accuracy.map(|value| value >= PACER_ACCURACY_FLOOR);
+            details.push(verdict_line(
+                measure.met,
+                if ja {
+                    "初速と最初の 1 打の正確さを達成".to_owned()
+                } else {
+                    "Reaction and first-key accuracy met".to_owned()
+                },
+                if ja {
+                    "初速または最初の 1 打の正確さが未達".to_owned()
+                } else {
+                    "Reaction or first-key accuracy not met".to_owned()
+                },
+                if ja {
+                    "判定できません".to_owned()
+                } else {
+                    "Cannot be judged".to_owned()
+                },
+                theme,
+            ));
+            details.push(plain(
+                match (goal.target, measure.value, median_met, ja) {
+                    (Some(target), Some(value), Some(true), true) => format!("初速 {value:.0} ms ≤ 自分の中央値 {target:.0} ms"),
+                    (Some(target), Some(value), Some(false), true) => format!("初速 {value:.0} ms > 自分の中央値 {target:.0} ms"),
+                    (Some(target), Some(value), Some(true), false) => format!("Reaction {value:.0} ms ≤ own median {target:.0} ms"),
+                    (Some(target), Some(value), Some(false), false) => format!("Reaction {value:.0} ms > own median {target:.0} ms"),
+                    (_, Some(value), _, true) => format!("初速 {value:.0} ms（基準なし）"),
+                    (_, Some(value), _, false) => format!("Reaction {value:.0} ms (no baseline)"),
+                    (_, _, _, true) => "初速を測れません".to_owned(),
+                    (_, _, _, false) => "Reaction was not measured".to_owned(),
+                },
+                theme,
+            ));
+            details.push(plain(
+                match (measure.first_key_accuracy, accuracy_met, ja) {
+                    (Some(value), Some(true), true) => format!("最初の 1 打の正確さ {} ≥ 95%", percent(value)),
+                    (Some(value), Some(false), true) => format!("最初の 1 打の正確さ {} < 95%", percent(value)),
+                    (Some(value), Some(true), false) => format!("First-key accuracy {} ≥ 95%", percent(value)),
+                    (Some(value), Some(false), false) => format!("First-key accuracy {} < 95%", percent(value)),
+                    (_, _, true) => "最初の文字打鍵がありません".to_owned(),
+                    (_, _, false) => "No first character keystroke".to_owned(),
+                },
+                theme,
+            ));
+            details.extend(progress_lines(app, goal, measure, lang, theme));
+            (
+                if ja { "初速の中央値（ms）" } else { "Median reaction (ms)" },
                 measure.value.map_or_else(|| "--".to_owned(), |value| format_value(goal.kind, value)),
             )
         }

@@ -225,7 +225,7 @@ fn bench_runs_of_every_version_and_part_form_one_series_of_daily_medians() {
     for image in [false, true] {
         let app = trend_app(records.clone(), image);
         // Tall enough for the text chart to show its legend.
-        let text = rows(&render_buffer(&app, 160, 60)).join("\n");
+        let text = rows(&render_buffer(&app, 160, 80)).join("\n");
         assert!(!text.contains("bench-v"), "image={image}:\n{text}");
         let first_chart = text.split("accuracy %").next().unwrap();
         assert_eq!(compact(first_chart).matches("bench").count(), 1, "image={image}:\n{text}");

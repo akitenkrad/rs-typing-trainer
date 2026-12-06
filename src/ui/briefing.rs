@@ -166,13 +166,31 @@ fn cell_heading(app: &App, cell: DrillCell, lang: Lang) -> String {
     }
 }
 
+/// The reaction line is in milliseconds; the meter prints its own unit, so
+/// only the briefing adds it.
+fn reaction_unit(kind: crate::practice::menu::live_goal::GoalKind) -> &'static str {
+    if kind == crate::practice::menu::live_goal::GoalKind::Reaction {
+        " ms"
+    } else {
+        ""
+    }
+}
+
 fn core_sections(app: &App, resolved: &ResolvedBriefing, step: Option<&MenuStep>, labels: Labels, lang: Lang) -> Vec<Section> {
     let mut goal = vec![resolved.goal.text(lang).to_owned()];
     if let Some(state) = app.menu_live_goal.as_ref() {
         goal.push(match state.goal.target {
             Some(value) => match lang {
-                Lang::En => format!("This session's line: {}", crate::ui::live_goal::format_value(state.goal.kind, value)),
-                Lang::Ja => format!("今回の線: {}", crate::ui::live_goal::format_value(state.goal.kind, value)),
+                Lang::En => format!(
+                    "This session's line: {}{}",
+                    crate::ui::live_goal::format_value(state.goal.kind, value),
+                    reaction_unit(state.goal.kind)
+                ),
+                Lang::Ja => format!(
+                    "今回の線: {}{}",
+                    crate::ui::live_goal::format_value(state.goal.kind, value),
+                    reaction_unit(state.goal.kind)
+                ),
             },
             None => match lang {
                 Lang::En => "This session's line: no baseline (this result becomes the baseline for later sessions)".to_owned(),

@@ -278,6 +278,9 @@ pub enum DrillSkill {
     /// The suggested romaji spelling; Japanese only (MYTASK-3640,
     /// `japanese.spelling`).
     Spelling,
+    /// Time from an item's activation to its first keystroke (TASK-3756,
+    /// `reaction.quick`).
+    Reaction,
     Weak,
     Rhythm,
     Burst,
@@ -286,7 +289,7 @@ pub enum DrillSkill {
 }
 
 impl DrillSkill {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Normal,
         Self::Accuracy,
         Self::Speed,
@@ -296,6 +299,7 @@ impl DrillSkill {
         Self::Preview,
         Self::Overlap,
         Self::Spelling,
+        Self::Reaction,
         Self::Weak,
         Self::Rhythm,
         Self::Burst,
@@ -314,6 +318,7 @@ impl DrillSkill {
             Self::Preview => "preview",
             Self::Overlap => "overlap",
             Self::Spelling => "spelling",
+            Self::Reaction => "reaction",
             Self::Weak => "weak",
             Self::Rhythm => "rhythm",
             Self::Burst => "burst",

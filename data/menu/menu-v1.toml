@@ -375,6 +375,37 @@ focus = { en = "Keep the same technique in the second half as in the first.", ja
 advance = { metric = "endurance-second-half-slowdown", rule = "lt-threshold", threshold = 0.15, sessions = 3, source = "step", note = { en = "Keep second-half slowdown below 15% for three sessions.", ja = "後半の遅れを 15% 未満に 3 回続けて保つ" } }
 
 [[prescription]]
+id = "reaction.quick"
+component = "reaction"
+title = { en = "Start sooner", ja = "初速を縮める" }
+evidence = "hypothesis"
+evidence_note = { en = "Training reaction time directly is an unverified hypothesis introduced by this app.", ja = "初速そのものを縮める訓練が効くかは確かめられていない仮説" }
+
+[[prescription.level]]
+cell = { skill = "reaction", unit = "word" }
+mode = "words"
+minutes = 4
+settings = { "session.preview_items" = 1 }
+focus = { en = "Start as soon as the first character appears; read the rest while typing.", ja = "最初の文字が見えたら打ち始め，続きは打ちながら読む" }
+advance = { metric = "reaction-median-ms", rule = "reaction-with-accuracy", sessions = 3, source = "step", note = { en = "Keep median reaction at or below your own median with at least 95% first-key accuracy for three sessions.", ja = "初速の中央値が自分の中央値以下，かつ最初の 1 打の正確さが 95% 以上の回を 3 回続ける" } }
+
+[[prescription.level]]
+cell = { skill = "reaction", unit = "phrase" }
+mode = "phrase"
+minutes = 4
+settings = { "session.preview_items" = 1 }
+focus = { en = "Start as soon as the first character appears; read the rest while typing.", ja = "最初の文字が見えたら打ち始め，続きは打ちながら読む" }
+advance = { metric = "reaction-median-ms", rule = "reaction-with-accuracy", sessions = 3, source = "step", note = { en = "Keep median reaction at or below your own median with at least 95% first-key accuracy for three sessions.", ja = "初速の中央値が自分の中央値以下，かつ最初の 1 打の正確さが 95% 以上の回を 3 回続ける" } }
+
+[[prescription.level]]
+cell = { skill = "reaction", unit = "sentence" }
+mode = "sentence"
+minutes = 3
+settings = { "session.preview_items" = 1 }
+focus = { en = "Start as soon as the first character appears; read the rest while typing.", ja = "最初の文字が見えたら打ち始め，続きは打ちながら読む" }
+advance = { metric = "reaction-median-ms", rule = "reaction-with-accuracy", sessions = 3, source = "step", note = { en = "Keep median reaction at or below your own median with at least 95% first-key accuracy for three sessions.", ja = "初速の中央値が自分の中央値以下，かつ最初の 1 打の正確さが 95% 以上の回を 3 回続ける" } }
+
+[[prescription]]
 id = "blind.fade"
 component = "blind"
 title = { en = "Fade keyboard assistance", ja = "キーボード表示を外す" }

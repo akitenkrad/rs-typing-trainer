@@ -12,6 +12,7 @@ Individual training is a table. Each row is the **skill** a session trains, each
 | Accuracy, Speed, Recovery, No-look | ○ | ○ | ○ | ○ | ○ | ○ |
 | Anticipation, Look-ahead, Rollover | — | — | ○ | ○ | ○ | ○ |
 | Spelling (Japanese only) | — | — | ○ | ○ | ○ | ○ |
+| Reaction | — | — | ○ | ○ | ○ | — |
 | Weak transitions | — | ○ | ○ | ○ | ○ | — |
 | Rhythm | — | ○ | ○ | ○ | ○ | — |
 | Burst | — | — | ○ | ○ | ○ | — |
@@ -35,6 +36,7 @@ Every step of [today's training](training.md#steps-are-cells-of-the-table) is on
 | Look-ahead | Three prompts ahead are shown and typed text is hidden in sentences; read the next one, not the letter under the cursor | The first level of `preview.wide` (`session.preview_items = 3`, `mode.sentence.hide_typed = true`) |
 | Rollover | Press the next key before releasing the last one, staying relaxed | The first level of `overlap.burst` (pacer off) |
 | Spelling | Keep to the romaji spelling the analysis suggests (Japanese only) | The first level of `japanese.spelling` (`mode.key_filter = "include"`) |
+| Reaction | Start as soon as the first character appears, then read while typing | The first level of `reaction.quick`; preview is always fixed at one, regardless of the user's setting |
 | Weak transitions | More of your slow or error-prone key transitions (`adaptive`) | Pacer off |
 | Rhythm | One keystroke per actual tick; only the pendulum display is slowed to 1/2, 1/4, etc. The result shows the median drift from the beat (`rhythm`) | Pacer off |
 | Burst | Three all-out sprints; the fastest is recorded (`burst`) | Pacer off |
@@ -73,9 +75,9 @@ The table has one practice language, shown above it; `L` switches English ⇄ Ja
 
 ### Records
 
-The four rows added for today's training (Anticipation, Look-ahead, Rollover, Spelling) run the plain mode of their column, as Accuracy does. Their Words cells pass through the key picker like the other setting rows.
+The five rows added for today's training (Anticipation, Look-ahead, Rollover, Spelling, Reaction) run the plain mode of their column, as Accuracy does. Their Words cells pass through the key picker like the other setting rows.
 
-A cell is recorded under the same `mode` as before the table existed, so history and analysis keep their series: Normal × Words is `words` (or `romaji` in Japanese), Normal × Sentence is `sentence`, Rhythm × Words is `rhythm`, Endurance × Sentence is `endurance`, and so on. Accuracy, Speed, Recovery, No-look, Anticipation, Look-ahead, Rollover and Spelling record the mode of their column (`random`, `ngram`, `words`/`romaji`, `phrase`, `sentence`); Normal × Passage is `sentence`. Every cell also writes `drill` (`{"skill", "unit"}`) and `unit` into `mode_params`, which tells a rhythm session on sentences from one on words. The database schema is unchanged.
+A cell is recorded under the same `mode` as before the table existed, so history and analysis keep their series: Normal × Words is `words` (or `romaji` in Japanese), Normal × Sentence is `sentence`, Rhythm × Words is `rhythm`, Endurance × Sentence is `endurance`, and so on. Accuracy, Speed, Recovery, No-look, Anticipation, Look-ahead, Rollover, Spelling and Reaction record the mode of their column (`random`, `ngram`, `words`/`romaji`, `phrase`, `sentence`); Normal × Passage is `sentence`. Every cell also writes `drill` (`{"skill", "unit"}`) and `unit` into `mode_params`, which tells a rhythm session on sentences from one on words. The database schema is unchanged.
 
 ## Key selection
 

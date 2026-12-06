@@ -352,11 +352,11 @@ impl RecentAuxiliary {
             .iter()
             .filter(|key| key.kind == KeystrokeKind::Char)
             .collect::<Vec<_>>();
+        for reaction_us in crate::analysis::reaction_metrics(&record.log).times_us {
+            Self::add_sample(&mut self.reactions, reaction_us, stored_weight);
+        }
         for item in &record.log.items {
             let keys = char_keys.iter().copied().filter(|key| key.item_idx == item.idx).collect::<Vec<_>>();
-            if let Some(first) = keys.first() {
-                Self::add_sample(&mut self.reactions, first.t_us.saturating_sub(item.shown_us), stored_weight);
-            }
             for pair in keys.windows(2) {
                 let delta_us = pair[1].t_us.saturating_sub(pair[0].t_us);
                 if !pair[0].correct || !pair[1].correct || delta_us == 0 || delta_us > pause_us {

@@ -348,6 +348,24 @@ fn collect_samples(records: &[SessionRecord], pause_ms: u64, half: ItemHalf) -> 
     let mut samples = Samples::default();
 
     for record in records {
+        let item_positions = record
+            .log
+            .items
+            .iter()
+            .enumerate()
+            .map(|(position, item)| (item.idx, position))
+            .collect::<std::collections::HashMap<_, _>>();
+        samples.reactions_ms.extend(
+            crate::analysis::reaction_metrics_for_items(&record.log, |item| {
+                let position = item_positions[&item.idx];
+                match half {
+                    ItemHalf::All => true,
+                    ItemHalf::A => position.is_multiple_of(2),
+                    ItemHalf::B => !position.is_multiple_of(2),
+                }
+            })
+            .times_ms,
+        );
         for (item_position, item) in record.log.items.iter().enumerate() {
             let selected = match half {
                 ItemHalf::All => true,
@@ -366,9 +384,6 @@ fn collect_samples(records: &[SessionRecord], pause_ms: u64, half: ItemHalf) -> 
             for key in &keys {
                 samples.total_keystrokes += 1;
                 samples.correct_keystrokes += u64::from(key.correct);
-            }
-            if let Some(first) = keys.first() {
-                samples.reactions_ms.push(first.t_us.saturating_sub(item.shown_us) as f64 / 1_000.0);
             }
             let mut recovery_keys = 0_u8;
             for (index, key) in keys.iter().enumerate() {

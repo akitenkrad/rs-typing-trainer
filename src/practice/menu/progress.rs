@@ -19,12 +19,13 @@ use chrono::NaiveDate;
 use super::{
     AdvanceCondition, AdvanceOutcome, AdvanceSource, DailyMenu, MenuCatalog, MenuMetric, MenuRole, MenuStep, PrescriptionJudgment,
     PrescriptionProgress, ProgressUpdate, ReferenceBasis, ReferenceJudgment, apply_advance_outcome, apply_maintenance_recheck,
-    apply_reference_judgment, bundled_catalog, current_metric_value, evaluate_advance_measurement, grade_component_for_menu_component,
-    grade_component_for_metric, is_alternate_or_only_prescription, language_code, raw_reference_judgment, reference_judgment, resume_after_pause,
+    apply_reference_judgment, bundled_catalog, current_metric_value, evaluate_advance_measurement, evaluate_advance_record,
+    grade_component_for_menu_component, grade_component_for_metric, is_alternate_or_only_prescription, language_code, raw_reference_judgment,
+    reference_judgment, resume_after_pause,
 };
 use crate::analysis::grades::{Component, ComponentGrade, GradeOptions, component_grades_for_session};
 use crate::analysis::metrics::AnalysisSettings;
-use crate::analysis::model::Prescription;
+use crate::analysis::model::{ModelView, Prescription, build_player_model};
 use crate::config::Config;
 use crate::error::{AppError, AppResult};
 use crate::i18n::Lang;
@@ -128,6 +129,14 @@ pub fn record_step_completion(ctx: &JudgeContext<'_>, run_id: i64, index: usize,
         } else {
             None
         };
+        let reaction_median = if condition
+            .as_ref()
+            .is_some_and(|condition| condition.source == AdvanceSource::Step && condition.metric == MenuMetric::ReactionMedianMs)
+        {
+            reaction_own_median(ctx, &step, record, language, run_id)?
+        } else {
+            None
+        };
         let as_of = ctx.as_of;
         own_progress = db::update_menu_progress_and_step(ctx.db_path, &ctx.config.keyboard.layout, language, &step.prescription_id, |state| {
             resume_after_pause(state, as_of);
@@ -146,7 +155,7 @@ pub fn record_step_completion(ctx: &JudgeContext<'_>, run_id: i64, index: usize,
                     };
                     Some(apply_advance_outcome(state, level_count, condition.sessions, outcome, as_of))
                 } else if condition.source == AdvanceSource::Step {
-                    let outcome = evaluate_advance_measurement(condition, row.value, None);
+                    let outcome = evaluate_advance_record(condition, record, reaction_median);
                     Some(apply_advance_outcome(state, level_count, condition.sessions, outcome, as_of))
                 } else {
                     None
@@ -201,6 +210,62 @@ pub fn record_step_completion(ctx: &JudgeContext<'_>, run_id: i64, index: usize,
     }
     report.own = own;
     Ok(report)
+}
+
+/// The personal line for `reaction.quick`, in the design's fallback order.
+fn reaction_own_median(
+    ctx: &JudgeContext<'_>,
+    step: &MenuStep,
+    current: &SessionRecord,
+    language: &'static str,
+    run_id: i64,
+) -> AppResult<Option<f64>> {
+    let records = db::load_records_filtered(ctx.db_path, None, None)?;
+    let cell = super::step_cell(step);
+    let mut same_cell = records
+        .iter()
+        .filter(|record| record.header.id != current.header.id)
+        .filter(|record| record.header.metrics_version > 0 && record.header.bench_id.is_none())
+        .filter(|record| crate::analysis::model::session_language(record) == language)
+        .filter(|record| record_drill_cell(record) == cell)
+        .collect::<Vec<_>>();
+    same_cell.sort_by(|left, right| left.header.started_at.cmp(&right.header.started_at));
+    let values = same_cell
+        .iter()
+        .rev()
+        .take(crate::practice::menu::live_goal::SAME_CELL_MEDIAN_RUNS)
+        .filter_map(|record| crate::analysis::reaction_metrics(&record.log).median_ms)
+        .collect::<Vec<_>>();
+    if let Some(value) = median(values) {
+        return Ok(Some(value));
+    }
+    if let Some(value) = own_median_for_metric(ctx, MenuMetric::ReactionMedianMs, language, run_id)? {
+        return Ok(Some(value));
+    }
+    let model_records = records
+        .into_iter()
+        .filter(|record| record.header.id != current.header.id)
+        .filter(|record| record.header.metrics_version > 0)
+        .filter(|record| crate::analysis::model::session_language(record) == language)
+        .collect::<Vec<_>>();
+    let geometry = crate::layout::geometry::geometry(&ctx.config.keyboard.geometry)
+        .or_else(|| crate::layout::geometry::geometry("ansi"))
+        .expect("bundled ansi geometry");
+    let value = build_player_model(
+        &model_records,
+        ctx.layout,
+        &geometry,
+        analysis_settings(ctx.config),
+        ModelView::Recent,
+        end_of_day(ctx.as_of),
+    )
+    .reaction_median_ms;
+    Ok((value > 0.0 && value.is_finite()).then_some(value))
+}
+
+fn record_drill_cell(record: &SessionRecord) -> Option<crate::config::DrillCell> {
+    let params = serde_json::from_str::<serde_json::Value>(&record.header.mode_params).ok()?;
+    serde_json::from_value(params.get("drill")?.clone()).ok()
 }
 
 fn is_prescription_step(step: &MenuStep) -> bool {

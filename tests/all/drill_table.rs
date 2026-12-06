@@ -50,6 +50,7 @@ fn expected_availability(skill: DrillSkill, unit: PromptUnit) -> Availability {
         DrillSkill::Normal | DrillSkill::Accuracy | DrillSkill::Speed | DrillSkill::Recovery | DrillSkill::Blind => [O, O, O, O, O, O],
         // MYTASK-3640: text that reads on (spelling: Japanese only).
         DrillSkill::Anticipation | DrillSkill::Preview | DrillSkill::Overlap | DrillSkill::Spelling => [N, N, O, O, O, O],
+        DrillSkill::Reaction => [N, N, O, O, O, N],
         DrillSkill::Weak => [N, O, O, T, T, N],
         DrillSkill::Rhythm => [N, T, O, T, T, N],
         DrillSkill::Burst => [N, N, O, T, T, N],
@@ -123,7 +124,7 @@ fn start(cell: DrillCell, practice: Lang) -> (TestApp, Instant) {
 
 #[test]
 fn the_table_has_the_agreed_availability_and_modes() {
-    assert_eq!(DrillSkill::ALL.len(), 14);
+    assert_eq!(DrillSkill::ALL.len(), 15);
     for cell in all_cells() {
         assert_eq!(drill::availability(cell), expected_availability(cell.skill, cell.unit), "{cell:?}");
         for lang in [Lang::En, Lang::Ja] {
@@ -146,6 +147,15 @@ fn the_table_has_the_agreed_availability_and_modes() {
     assert!(!drill::uses_language(DrillCell::new(DrillSkill::Rhythm, PromptUnit::Ngram)));
     assert!(!drill::uses_language(DrillCell::new(DrillSkill::Unlock, PromptUnit::Word)));
     assert!(drill::uses_language(DrillCell::new(DrillSkill::Weak, PromptUnit::Ngram)));
+}
+
+#[test]
+fn reaction_cell_forces_preview_one_over_the_users_setting() {
+    let mut configured = config(Lang::En);
+    configured.session.preview_items = 3;
+    let mut app = test_app(configured);
+    choose(&mut app, DrillCell::new(DrillSkill::Reaction, PromptUnit::Word), Lang::En, Instant::now());
+    assert_eq!(app.config.session.preview_items, 1);
 }
 
 /// Every ○ and △ cell starts with its mode, its settings and prompts of its
@@ -201,6 +211,10 @@ fn every_available_cell_starts_with_its_mode_settings_and_prompts() {
                 }
                 DrillSkill::Spelling => {
                     assert_eq!(config.mode.key_filter, rs_typing_trainer::config::KeyFilter::Include, "{label}");
+                    assert!(!config.pacer.enabled, "{label}");
+                }
+                DrillSkill::Reaction => {
+                    assert_eq!(config.session.preview_items, 1, "{label}");
                     assert!(!config.pacer.enabled, "{label}");
                 }
                 _ => {

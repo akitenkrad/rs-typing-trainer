@@ -559,6 +559,23 @@ impl Store {
     }
 }
 
+#[test]
+fn reaction_step_progress_requires_the_first_key_accuracy_gate() {
+    let outcome = |first_key_correct: bool| {
+        let store = Store::new();
+        store.check_only_day(day(0), "en", 50.0);
+        let menu = plan(day(1), vec![prescription_step("reaction.quick", MenuRole::PrimaryA, Lang::En, 1)]);
+        let run = run_for(&store.path, &menu, "en");
+        let mut record = session(day(1), 9, "en", 50.0, 60);
+        record.log.keystrokes[0].correct = first_key_correct;
+        let record = saved(&store.path, record);
+        store.complete(day(1), run, 0, &record).own.unwrap().progress.unwrap().outcome
+    };
+
+    assert_eq!(outcome(true), AdvanceOutcome::Met);
+    assert_eq!(outcome(false), AdvanceOutcome::NotMet);
+}
+
 fn r3_row(id: Option<i64>, status: &str, evaluated_at: chrono::DateTime<Utc>) -> Prescription {
     Prescription {
         id,

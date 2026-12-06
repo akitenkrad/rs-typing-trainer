@@ -426,6 +426,10 @@ fn nothing_is_written_before_the_check_step_and_sources_follow_the_design() {
     assert!(store.snapshot(run, Component::Recovery).is_none());
     // Keystrokes of the check step only.
     assert_eq!(store.snapshot(run, Component::Speed).unwrap().n, 120);
+    let reaction = rows.iter().find(|row| row.component == "reaction").unwrap();
+    assert_eq!(reaction.source, "check");
+    assert!(reaction.raw_value > 0.0);
+    assert!(reaction.n > 0);
 }
 
 #[test]
@@ -694,6 +698,7 @@ fn stats_skills_text_json_and_rebuild_through_the_binary() {
         "傾向",
         "速さ",
         "立ち直り",
+        "初速",
         "データなし",
     ] {
         assert!(stdout.contains(expected), "missing {expected}:\n{stdout}");
@@ -706,7 +711,7 @@ fn stats_skills_text_json_and_rebuild_through_the_binary() {
     assert_eq!(languages.len(), 1);
     assert_eq!(languages[0]["language"], "en");
     let components = languages[0]["components"].as_array().unwrap();
-    assert_eq!(components.len(), 7);
+    assert_eq!(components.len(), 8);
     let speed = components.iter().find(|row| row["component"] == "speed").unwrap();
     assert_eq!(speed["runs"], 6);
     // Expected figures from the stored series (whether each run's speed was
@@ -726,6 +731,10 @@ fn stats_skills_text_json_and_rebuild_through_the_binary() {
     let recovery = components.iter().find(|row| row["component"] == "recovery").unwrap();
     assert!(recovery["latest"].is_null());
     assert!(recovery["moving_median"].is_null());
+    let reaction = components.iter().find(|row| row["component"] == "reaction").unwrap();
+    assert_eq!(reaction["grade"], serde_json::Value::Null);
+    assert_eq!(reaction["unit"], "ms");
+    assert_eq!(reaction["runs"], 6);
 
     for _ in 0..2 {
         let (ok, stdout, stderr) = run_cli(&config, home, &["--lang", "en", "stats", "--rebuild-skills"]);
@@ -780,7 +789,7 @@ fn no_data_rows_keep_the_component_column_aligned() {
     for (lang, no_data) in [(Lang::En, "— (no data)"), (Lang::Ja, "—（データなし）")] {
         let text = render_text(&report, lang);
         let lines = text.lines().skip(1).collect::<Vec<_>>();
-        assert_eq!(lines.len(), 8, "{text}");
+        assert_eq!(lines.len(), 9, "{text}");
         // The second column starts at the same display column on every row:
         // the header, the measured rows and the "no data" rows.
         let starts = lines

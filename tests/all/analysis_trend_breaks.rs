@@ -241,7 +241,7 @@ fn image_trend_shows_the_break_mark_as_terminal_text() {
         reason: GraphicsReason::Explicit(GraphicsMode::Kitty),
     });
     let text = rows(&render_buffer(&app, 120, 40)).join("\n");
-    assert_eq!(text.matches('≈').count(), 3, "one mark under each of the three charts:\n{text}");
+    assert_eq!(text.matches('≈').count(), 4, "one mark under each of the four charts:\n{text}");
     assert!(text.contains("2026/04/27") && text.contains("11/15"), "{text}");
 }
 
@@ -345,8 +345,8 @@ fn trend_samples_at_80x24_and_160x45() {
             .lines()
             .filter(|row| row.contains('≈') && row.contains('└') && !row.contains('┘'))
             .count();
-        assert_eq!(axis_marks, 3, "{width}x{height}:\n{text}");
-        assert_eq!(text.matches('≈').count(), 3, "{width}x{height}:\n{text}");
+        assert_eq!(axis_marks, 4, "{width}x{height}:\n{text}");
+        assert_eq!(text.matches('≈').count(), 4, "{width}x{height}:\n{text}");
         assert!(text.contains("11/01"), "{width}x{height}:\n{text}");
         println!("--- {lang:?} {width}x{height}\n{text}");
     }

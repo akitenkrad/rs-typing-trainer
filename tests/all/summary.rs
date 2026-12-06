@@ -119,6 +119,15 @@ fn empty_summary_says_that_no_records_exist_in_both_languages() {
 }
 
 #[test]
+fn reaction_axis_is_lower_is_better_and_slower_values_get_lower_percentiles() {
+    use rs_typing_trainer::analysis::summary::{SkillAxis, percentile_position};
+
+    assert!(!SkillAxis::Reaction.higher_is_better());
+    let history = [200.0, 300.0, 400.0];
+    assert!(percentile_position(400.0, &history, false) < percentile_position(200.0, &history, false));
+}
+
+#[test]
 fn sparse_transitions_are_not_ranked_as_high_cost_candidates() {
     let records = vec![record("2026-11-14", "words", None, 40.0, 0.98)];
     let details = DetailedMetrics {

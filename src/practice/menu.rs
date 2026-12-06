@@ -113,6 +113,7 @@ pub enum MenuComponent {
     Preview,
     Recovery,
     Overlap,
+    Reaction,
     Reach,
     Japanese,
     Endurance,
@@ -157,6 +158,8 @@ impl MenuComponent {
             (Self::Recovery, Lang::Ja) => "立ち直り",
             (Self::Overlap, Lang::En) => "Rollover",
             (Self::Overlap, Lang::Ja) => "重なり",
+            (Self::Reaction, Lang::En) => "Reaction",
+            (Self::Reaction, Lang::Ja) => "初速",
             (Self::Reach, Lang::En) => "Reach",
             (Self::Reach, Lang::Ja) => "到達",
             (Self::Japanese, Lang::En) => "Japanese",
@@ -178,6 +181,7 @@ pub enum MetricSource {
     SessionAccuracyGate,
     ErrorDiagnosisAnticipationProportion,
     SessionPacerTargetAndAccuracy,
+    SessionReaction,
     SkillAxisReach,
     EnduranceComparison,
     HabitsAssistanceRemovable,
@@ -199,6 +203,7 @@ pub enum MenuMetric {
     AccuracyGatePassed,
     AnticipationRate,
     PacerTargetReached,
+    ReactionMedianMs,
     FarHomeIkiRatio,
     SpellingUsageRate,
     EnduranceSecondHalfSlowdown,
@@ -207,7 +212,7 @@ pub enum MenuMetric {
     NetWpm,
 }
 
-const MENU_METRICS: [MenuMetric; 13] = [
+const MENU_METRICS: [MenuMetric; 14] = [
     MenuMetric::WordOnsetRatio,
     MenuMetric::WithinWordIkiCv,
     MenuMetric::PostErrorExcessMs,
@@ -215,6 +220,7 @@ const MENU_METRICS: [MenuMetric; 13] = [
     MenuMetric::AccuracyGatePassed,
     MenuMetric::AnticipationRate,
     MenuMetric::PacerTargetReached,
+    MenuMetric::ReactionMedianMs,
     MenuMetric::FarHomeIkiRatio,
     MenuMetric::SpellingUsageRate,
     MenuMetric::EnduranceSecondHalfSlowdown,
@@ -237,6 +243,7 @@ impl MenuMetric {
             Self::AccuracyGatePassed => MetricSource::SessionAccuracyGate,
             Self::AnticipationRate => MetricSource::ErrorDiagnosisAnticipationProportion,
             Self::PacerTargetReached => MetricSource::SessionPacerTargetAndAccuracy,
+            Self::ReactionMedianMs => MetricSource::SessionReaction,
             Self::FarHomeIkiRatio => MetricSource::SkillAxisReach,
             // MYTASK-3641: the use of the step's suggested spelling.
             Self::SpellingUsageRate => MetricSource::JapaneseSpellingUsage,
@@ -256,6 +263,7 @@ impl MenuMetric {
             Self::AccuracyGatePassed => "accuracy-gate-passed",
             Self::AnticipationRate => "anticipation-rate",
             Self::PacerTargetReached => "pacer-target-reached",
+            Self::ReactionMedianMs => "reaction-median-ms",
             Self::FarHomeIkiRatio => "far-home-iki-ratio",
             Self::SpellingUsageRate => "spelling-usage-rate",
             Self::EnduranceSecondHalfSlowdown => "endurance-second-half-slowdown",
@@ -271,6 +279,7 @@ impl MenuMetric {
             | Self::WithinWordIkiCv
             | Self::PostErrorExcessMs
             | Self::AnticipationRate
+            | Self::ReactionMedianMs
             | Self::FarHomeIkiRatio
             | Self::EnduranceSecondHalfSlowdown => Direction::Lower,
             Self::RolloverRate
@@ -292,6 +301,7 @@ pub enum AdvanceRule {
     GatePassed,
     R3Effective,
     TargetWithAccuracy,
+    ReactionWithAccuracy,
     GeThreshold,
     LtThreshold,
     Removable,
@@ -342,6 +352,7 @@ pub struct MenuPrescription {
     pub title: LocalizedText,
     pub evidence: EvidenceStrength,
     pub evidence_note: LocalizedText,
+    #[serde(default)]
     pub alternate: String,
     #[serde(rename = "level")]
     pub levels: Vec<PrescriptionLevel>,
@@ -468,7 +479,7 @@ impl MenuCatalog {
         }
         let prescription_ids = self.prescriptions.iter().map(|row| row.id.as_str()).collect::<BTreeSet<_>>();
         for row in &self.prescriptions {
-            if !prescription_ids.contains(row.alternate.as_str()) {
+            if !row.alternate.is_empty() && !prescription_ids.contains(row.alternate.as_str()) {
                 return Err(format!("alternate reference from {} to {} is missing", row.id, row.alternate));
             }
         }
@@ -1004,6 +1015,7 @@ pub struct MenuBuildInput {
     pub logged_keystrokes: u64,
     pub most_common_error: Option<ErrorKind>,
     pub reach_percentile: Option<f64>,
+    pub reaction_percentile: Option<f64>,
     pub japanese_percentile: Option<f64>,
     pub has_spelling_suggestion: bool,
     pub endurance_break_recommended: bool,
@@ -1256,6 +1268,7 @@ pub fn reference_basis(prescription: &MenuPrescription) -> ReferenceBasis {
         return ReferenceBasis::ComponentScore(component);
     }
     match prescription.component {
+        MenuComponent::Reaction => ReferenceBasis::RawCheck,
         MenuComponent::Reach | MenuComponent::Endurance => match prescription.levels.first().map(|level| level.advance.source) {
             Some(AdvanceSource::Check) => ReferenceBasis::RawCheck,
             Some(AdvanceSource::Step) => ReferenceBasis::AssistedStep,
@@ -1620,6 +1633,15 @@ fn build_language_plan<'a>(catalog: &MenuCatalog, source: &'a MenuLanguageInput,
                 .is_some_and(|(reach, weakest)| reach < weakest))
     {
         candidates.insert(0, MenuComponent::Reach);
+    }
+    if input.reaction_percentile.is_some_and(|percentile| percentile < 25.0)
+        && (fewer_than_two
+            || input
+                .reaction_percentile
+                .zip(weakest_grade_percentile)
+                .is_some_and(|(reaction, weakest)| reaction < weakest))
+    {
+        candidates.insert(0, MenuComponent::Reaction);
     }
     // §4.1 4 (MYTASK-3621): removing the keyboard display only takes away an
     // aid, so it goes to the front as soon as H5 marks it removable.
@@ -2119,6 +2141,7 @@ pub fn evaluate_current_advance(condition: &AdvanceCondition, record: &crate::re
             .get("pacer_target_wpm")
             .and_then(serde_json::Value::as_f64)
             .map(|target| record.header.accuracy >= 0.95 && record.header.net_wpm >= target),
+        AdvanceRule::ReactionWithAccuracy => None,
         AdvanceRule::GeThreshold | AdvanceRule::LtThreshold => {
             current_metric_value(condition.metric, record)
                 .zip(condition.threshold)
@@ -2137,6 +2160,26 @@ pub fn evaluate_current_advance(condition: &AdvanceCondition, record: &crate::re
     }
 }
 
+/// Evaluate a condition that needs the finished record itself. Reaction is a
+/// two-part condition: its median must meet the personal line and the first
+/// character of at least 95% of measured items must be correct.
+pub fn evaluate_advance_record(condition: &AdvanceCondition, record: &crate::record::SessionRecord, own_median: Option<f64>) -> AdvanceOutcome {
+    if condition.rule == AdvanceRule::ReactionWithAccuracy {
+        let reaction = crate::analysis::reaction_metrics(&record.log);
+        return match reaction
+            .median_ms
+            .zip(own_median)
+            .zip(reaction.first_char_accuracy)
+            .map(|((value, median), accuracy)| value <= median && accuracy >= PACER_ACCURACY_FLOOR)
+        {
+            Some(true) => AdvanceOutcome::Met,
+            Some(false) => AdvanceOutcome::NotMet,
+            None => AdvanceOutcome::CannotDetermine,
+        };
+    }
+    evaluate_advance_measurement(condition, current_metric_value(condition.metric, record), own_median)
+}
+
 pub fn evaluate_advance_measurement(condition: &AdvanceCondition, value: Option<f64>, own_median: Option<f64>) -> AdvanceOutcome {
     let met = match condition.rule {
         AdvanceRule::LeOwnMedian => value.zip(own_median).map(|(value, median)| value <= median),
@@ -2144,6 +2187,7 @@ pub fn evaluate_advance_measurement(condition: &AdvanceCondition, value: Option<
         AdvanceRule::GatePassed | AdvanceRule::R3Effective | AdvanceRule::TargetWithAccuracy | AdvanceRule::Removable => {
             value.map(|value| value >= 1.0)
         }
+        AdvanceRule::ReactionWithAccuracy => None,
         AdvanceRule::GeThreshold => value.zip(condition.threshold).map(|(value, threshold)| value >= threshold),
         AdvanceRule::LtThreshold => value.zip(condition.threshold).map(|(value, threshold)| value < threshold),
     };
@@ -2186,7 +2230,7 @@ pub fn grade_component_for_menu_component(component: MenuComponent) -> Option<Co
         MenuComponent::Preview => Component::Preview,
         MenuComponent::Recovery => Component::Recovery,
         MenuComponent::Overlap => Component::Overlap,
-        MenuComponent::Reach | MenuComponent::Japanese | MenuComponent::Endurance | MenuComponent::Blind => return None,
+        MenuComponent::Reaction | MenuComponent::Reach | MenuComponent::Japanese | MenuComponent::Endurance | MenuComponent::Blind => return None,
     })
 }
 
@@ -2194,7 +2238,9 @@ pub fn is_alternate_or_only_prescription(catalog: &MenuCatalog, prescription_id:
     let Some(prescription) = catalog.prescription(prescription_id) else {
         return false;
     };
-    default_prescription_id(prescription.component).is_some_and(|default| default != prescription_id) || prescription.alternate == prescription_id
+    prescription.alternate.is_empty()
+        || default_prescription_id(prescription.component).is_some_and(|default| default != prescription_id)
+        || prescription.alternate == prescription_id
 }
 
 pub fn current_metric_value(metric: MenuMetric, record: &crate::record::SessionRecord) -> Option<f64> {
@@ -2214,6 +2260,7 @@ pub fn current_metric_value(metric: MenuMetric, record: &crate::record::SessionR
                     0.0
                 }
             }),
+        MenuMetric::ReactionMedianMs => crate::analysis::reaction_metrics(&record.log).median_ms,
         MenuMetric::EnduranceSecondHalfSlowdown => {
             let comparison = crate::practice::session_variants::compare_endurance_log(&record.log);
             (comparison.first_iki_ms > 0.0 && comparison.second_iki_ms > 0.0)
@@ -2232,6 +2279,7 @@ fn default_prescription_id(component: MenuComponent) -> Option<&'static str> {
         MenuComponent::Preview => "preview.wide",
         MenuComponent::Recovery => "recovery.retry",
         MenuComponent::Overlap => "overlap.burst",
+        MenuComponent::Reaction => "reaction.quick",
         MenuComponent::Reach => "reach.unlock",
         MenuComponent::Japanese => "japanese.spelling",
         MenuComponent::Endurance => "endurance.split",
@@ -2418,6 +2466,10 @@ pub fn build_from_storage(
             .iter()
             .find(|value| value.axis == SkillAxis::Reach)
             .and_then(|value| value.percentile);
+        let reaction_percentile = axes
+            .iter()
+            .find(|value| value.axis == SkillAxis::Reaction)
+            .and_then(|value| value.percentile);
         let japanese_percentile = axes
             .iter()
             .find(|value| value.axis == SkillAxis::Japanese)
@@ -2489,6 +2541,7 @@ pub fn build_from_storage(
                 logged_keystrokes,
                 most_common_error,
                 reach_percentile,
+                reaction_percentile,
                 japanese_percentile,
                 has_spelling_suggestion,
                 endurance_break_recommended,

@@ -83,6 +83,7 @@ mod preview;
 mod progress;
 mod prompt_layout;
 mod prompt_source;
+mod reaction;
 mod reading_report;
 mod reading_reports_ui;
 mod records;

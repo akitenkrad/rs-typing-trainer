@@ -165,7 +165,11 @@ fn render_goal_text_result(
     crate::ui::live_goal::render_report(frame, report, theme, rows[0]);
     render_others_line(frame, result, theme, rows[1], lang);
     if rows[2].height >= 3 {
-        render_observations(frame, app, theme, rows[2], lang);
+        if crate::ui::live_goal::result_goal(app).is_some_and(|(state, _)| state.goal.kind == crate::practice::menu::live_goal::GoalKind::Reaction) {
+            render_reaction_and_insights(frame, app, result, theme, rows[2], lang);
+        } else {
+            render_observations(frame, app, theme, rows[2], lang);
+        }
     }
     frame.render_widget(Paragraph::new(save_line(app, result, theme)), left_inset(rows[3]));
     render_result_hint(frame, app, theme, rows[4], lang);

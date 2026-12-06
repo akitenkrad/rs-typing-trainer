@@ -3809,7 +3809,7 @@ impl App {
                 ..base
             };
             let run_id = self.menu_run_id;
-            setup.own_median = match kind.own_median_metric() {
+            let check_median = match kind.own_median_metric() {
                 Some(metric) => run_id.and_then(|run_id| {
                     crate::practice::menu::progress::own_median_for_metric(&context, metric, language, run_id)
                         .ok()
@@ -3823,6 +3823,17 @@ impl App {
                 }
                 None => None,
             };
+            if kind == GoalKind::Reaction {
+                let recent = crate::practice::menu::step_cell(step)
+                    .map(|cell| reaction_cell_values(records, cell, language))
+                    .unwrap_or_default();
+                setup.baseline_runs = (!recent.is_empty()).then_some(recent.len());
+                setup.own_median = median_of(&recent)
+                    .or(check_median)
+                    .or_else(|| self.reaction_model_median(records, language, setup.analysis, setup.as_of));
+            } else {
+                setup.own_median = check_median;
+            }
             return LiveGoal::new(step, setup).map(LiveGoalState::new);
         }
         self.cell_live_goal(self.cell_active()?, self.practice_lang, planned, records)
@@ -3950,9 +3961,38 @@ impl App {
                         .flatten(),
                     None => self.check_step_median(&probe, language, i64::MAX),
                 };
+                if kind == GoalKind::Reaction && setup.own_median.is_none() {
+                    setup.own_median = self.reaction_model_median(records, language, setup.analysis, setup.as_of);
+                }
             }
         }
         LiveGoal::for_cell(cell, setup).map(LiveGoalState::new)
+    }
+
+    fn reaction_model_median(
+        &self,
+        records: &[SessionRecord],
+        language: &str,
+        settings: AnalysisSettings,
+        as_of: chrono::DateTime<chrono::Utc>,
+    ) -> Option<f64> {
+        let records = records
+            .iter()
+            .filter(|record| record.header.metrics_version > 0)
+            .filter(|record| crate::analysis::model::session_language(record) == language)
+            .cloned()
+            .collect::<Vec<_>>();
+        let geometry = crate::layout::geometry::geometry(&self.config.keyboard.geometry).or_else(|| crate::layout::geometry::geometry("ansi"))?;
+        let value = crate::analysis::model::build_player_model(
+            &records,
+            self.practice_layout(),
+            &geometry,
+            settings,
+            crate::analysis::model::ModelView::Recent,
+            as_of,
+        )
+        .reaction_median_ms;
+        (value > 0.0 && value.is_finite()).then_some(value)
     }
 
     /// The median of `goal`'s value over the check steps of the runs up to
@@ -4854,6 +4894,22 @@ fn allowed_practice_characters(mode: &ModeConfig, layout: &KeyboardLayout) -> St
 fn record_cell(record: &SessionRecord) -> Option<DrillCell> {
     let params = serde_json::from_str::<serde_json::Value>(&record.header.mode_params).ok()?;
     serde_json::from_value(params.get("drill")?.clone()).ok()
+}
+
+fn reaction_cell_values(records: &[SessionRecord], cell: DrillCell, language: &str) -> Vec<f64> {
+    let mut matching = records
+        .iter()
+        .filter(|record| record.header.metrics_version > 0 && record.header.bench_id.is_none())
+        .filter(|record| record_cell(record) == Some(cell))
+        .filter(|record| crate::analysis::model::session_language(record) == language)
+        .collect::<Vec<_>>();
+    matching.sort_by(|left, right| left.header.started_at.cmp(&right.header.started_at));
+    matching
+        .into_iter()
+        .rev()
+        .take(crate::practice::menu::live_goal::SAME_CELL_MEDIAN_RUNS)
+        .filter_map(|record| crate::analysis::reaction_metrics(&record.log).median_ms)
+        .collect()
 }
 
 fn median_of(values: &[f64]) -> Option<f64> {

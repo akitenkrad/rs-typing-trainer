@@ -60,7 +60,7 @@
 
 ### `skill_snapshots`
 
-主キーは (`run_id`, `lang`, `component`, `source`) です．各行に，メニューの日 `date`，系列の言語 `lang`，`component`（`speed`・`accuracy`・`rhythm`・`transition`・`preview`・`recovery`・`overlap`），`raw_value`，観測数 `n`，`source`（`check` か `check+steps`），`corrected`（速さが難しさを補正した WPM なら `1`）を保存します．保存するのは生の値だけで，段と連続値は表示のたびに計算します．この表は打鍵ログから求めた値なので，`stats --rebuild-skills` で作り直せます．[スキルの推移](analysis.ja.md#スキルの推移)を参照してください．
+主キーは (`run_id`, `lang`, `component`, `source`) です．各行に，メニューの日 `date`，系列の言語 `lang`，`component`（`speed`・`accuracy`・`rhythm`・`transition`・`preview`・`recovery`・`overlap`・`reaction`），`raw_value`，観測数 `n`，`source`（`check` か `check+steps`），`corrected`（速さが難しさを補正した WPM なら `1`）を保存します．初速の単位は ms で，段階はありません．保存するのは生の値だけで，段と連続値は表示のたびに計算します．この表は打鍵ログから求めた値なので，`stats --rebuild-skills` で作り直せます．[スキルの推移](analysis.ja.md#スキルの推移)を参照してください．
 
 ### `meta` の処方の状態
 
@@ -96,7 +96,7 @@ rs-typing-trainer replay session.ttrec
 - 打鍵間隔（IKI）: 同じ項目内で隣り合う打鍵の押下時刻の差．最初の打鍵は反応時間へ分け，2 秒を超える差は休止として除きます．
 - IKI 中央値と CV: IKI の中央値と，母標準偏差 ÷ 平均．
 - 安定度: IKI が 2 件以上なら `clamp(1 - IKI CV, 0, 1)`，それ以外は `0`．
-- 反応時間: `shown_us` から項目の最初の記録打鍵まで．打鍵が有る項目から平均と p50・p90・p99 を計算します．
+- 反応時間: `shown_us` から項目の種類を問わない最初の記録打鍵まで．打鍵が有る項目から平均と p50・p90・p99 を計算します．最初の 1 打の正確さは最初の文字打鍵だけを使い，その前の Backspace は数えません．
 - 最大連続正解: 完了項目の最長の連続数．時間切れまたは誤打で 0 に戻り，誤打後に完了した項目を 1 として再開します．
 
 百分位数は，並べ替えた隣接標本間を線形補間して求めます．

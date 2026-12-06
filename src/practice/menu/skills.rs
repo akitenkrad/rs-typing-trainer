@@ -58,6 +58,80 @@ pub const TREND_MIN_CALENDAR_WEEKS: usize = 2;
 /// §8.3: up, flat and down are split at a quarter of the typical change per week.
 pub const TREND_THRESHOLD_FRACTION_OF_TYPICAL: f64 = 0.25;
 
+/// Series stored in `skill_snapshots`. The seven grade components stay
+/// unchanged; reaction is an additional ungraded series.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkillComponent {
+    Speed,
+    Accuracy,
+    Rhythm,
+    Transition,
+    Preview,
+    Recovery,
+    Overlap,
+    Reaction,
+}
+
+impl SkillComponent {
+    pub const ALL: [Self; 8] = [
+        Self::Speed,
+        Self::Accuracy,
+        Self::Rhythm,
+        Self::Transition,
+        Self::Preview,
+        Self::Recovery,
+        Self::Overlap,
+        Self::Reaction,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Accuracy => "accuracy",
+            Self::Rhythm => "rhythm",
+            Self::Transition => "transition",
+            Self::Preview => "preview",
+            Self::Recovery => "recovery",
+            Self::Overlap => "overlap",
+            Self::Reaction => "reaction",
+        }
+    }
+
+    pub fn grade_component(self) -> Option<Component> {
+        Some(match self {
+            Self::Speed => Component::Speed,
+            Self::Accuracy => Component::Accuracy,
+            Self::Rhythm => Component::Rhythm,
+            Self::Transition => Component::Transition,
+            Self::Preview => Component::Preview,
+            Self::Recovery => Component::Recovery,
+            Self::Overlap => Component::Overlap,
+            Self::Reaction => return None,
+        })
+    }
+}
+
+impl From<Component> for SkillComponent {
+    fn from(component: Component) -> Self {
+        match component {
+            Component::Speed => Self::Speed,
+            Component::Accuracy => Self::Accuracy,
+            Component::Rhythm => Self::Rhythm,
+            Component::Transition => Self::Transition,
+            Component::Preview => Self::Preview,
+            Component::Recovery => Self::Recovery,
+            Component::Overlap => Self::Overlap,
+        }
+    }
+}
+
+impl PartialEq<Component> for SkillComponent {
+    fn eq(&self, other: &Component) -> bool {
+        self.grade_component() == Some(*other)
+    }
+}
+
 /// Where a snapshot's keystrokes come from (§8.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SnapshotSource {
@@ -85,6 +159,10 @@ impl SnapshotSource {
             _ => Self::Check,
         }
     }
+
+    pub fn for_skill(component: SkillComponent) -> Self {
+        component.grade_component().map_or(Self::Check, Self::for_component)
+    }
 }
 
 /// One raw component value of one menu run (§8.1).
@@ -94,7 +172,7 @@ pub struct SkillSnapshot {
     pub date: NaiveDate,
     /// Language of the check step (`en` / `ja`).
     pub language: String,
-    pub component: Component,
+    pub component: SkillComponent,
     pub raw_value: f64,
     /// Observations behind `raw_value` (meaning per component on
     /// [`ComponentSample`]: keystrokes for speed and accuracy, intervals or
@@ -184,7 +262,7 @@ pub fn compute_run_snapshots(inputs: &SnapshotInputs<'_>) -> Vec<SkillSnapshot> 
         run_id: inputs.run_id,
         date: inputs.date,
         language: language.to_owned(),
-        component: sample.component,
+        component: sample.component.into(),
         raw_value: value,
         n: sample.n,
         source: SnapshotSource::for_component(sample.component),
@@ -213,6 +291,19 @@ pub fn compute_run_snapshots(inputs: &SnapshotInputs<'_>) -> Vec<SkillSnapshot> 
             (Component::Speed, Some(corrected)) => snapshots.push(snapshot(sample, true, corrected)),
             _ => snapshots.push(snapshot(sample, false, sample.value)),
         }
+    }
+    let reaction = crate::analysis::reaction_metrics(&inputs.check.log);
+    if let Some(raw_value) = reaction.median_ms {
+        snapshots.push(SkillSnapshot {
+            run_id: inputs.run_id,
+            date: inputs.date,
+            language: language.to_owned(),
+            component: SkillComponent::Reaction,
+            raw_value,
+            n: reaction.times_ms.len() as u64,
+            source: SnapshotSource::Check,
+            corrected: false,
+        });
     }
     snapshots
 }
@@ -523,7 +614,7 @@ pub struct LatestSnapshot {
 /// `None` (JSON `null`) when there is no data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ComponentSkill {
-    pub component: Component,
+    pub component: SkillComponent,
     pub unit: String,
     /// Runs in the series.
     pub runs: usize,
@@ -555,12 +646,12 @@ pub struct SkillsReport {
 /// Build the `stats --skills` report from stored snapshots: one entry per
 /// language that has any snapshot, each with all seven components.
 pub fn skills_report(rows: &[SkillSnapshotRecord]) -> SkillsReport {
-    let mut series = BTreeMap::<(String, Component), Vec<&SkillSnapshotRecord>>::new();
+    let mut series = BTreeMap::<(String, SkillComponent), Vec<&SkillSnapshotRecord>>::new();
     for row in rows {
-        let Some(component) = Component::all().iter().copied().find(|component| component.as_str() == row.component) else {
+        let Some(component) = SkillComponent::ALL.iter().copied().find(|component| component.as_str() == row.component) else {
             continue;
         };
-        if row.source != SnapshotSource::for_component(component).as_str() || !row.raw_value.is_finite() {
+        if row.source != SnapshotSource::for_skill(component).as_str() || !row.raw_value.is_finite() {
             continue;
         }
         series.entry((row.lang.clone(), component)).or_default().push(row);
@@ -572,13 +663,21 @@ pub fn skills_report(rows: &[SkillSnapshotRecord]) -> SkillsReport {
         .into_iter()
         .filter_map(|language| {
             let table = thresholds?.language(&language)?;
-            let components = Component::all()
+            let components = SkillComponent::ALL
                 .iter()
                 .copied()
                 .map(|component| {
-                    let threshold = table.get(component.as_str());
-                    let unit = threshold.map(|row| row.unit.clone()).unwrap_or_default();
-                    let direction = threshold.map_or(Direction::Higher, |row| row.direction);
+                    let threshold = component.grade_component().and_then(|grade| table.get(grade.as_str()));
+                    let unit = if component == SkillComponent::Reaction {
+                        "ms".to_owned()
+                    } else {
+                        threshold.map(|row| row.unit.clone()).unwrap_or_default()
+                    };
+                    let direction = if component == SkillComponent::Reaction {
+                        Direction::Lower
+                    } else {
+                        threshold.map_or(Direction::Higher, |row| row.direction)
+                    };
                     let mut rows = series.get(&(language.clone(), component)).cloned().unwrap_or_default();
                     rows.sort_by(|left, right| left.date.cmp(&right.date).then(left.run_id.cmp(&right.run_id)));
                     let points = rows
@@ -595,12 +694,14 @@ pub fn skills_report(rows: &[SkillSnapshotRecord]) -> SkillsReport {
                         date: row.date,
                         raw_value: row.raw_value,
                         n: row.n,
-                        source: SnapshotSource::for_component(component),
+                        source: SnapshotSource::for_skill(component),
                         corrected: row.corrected,
                     });
-                    let grade = latest
-                        .as_ref()
-                        .and_then(|latest| grade_component(&language, component, latest.raw_value).ok());
+                    let grade = latest.as_ref().and_then(|latest| {
+                        component
+                            .grade_component()
+                            .and_then(|grade| grade_component(&language, grade, latest.raw_value).ok())
+                    });
                     ComponentSkill {
                         component,
                         unit,
@@ -698,13 +799,13 @@ pub fn render_text(report: &SkillsReport, lang: Lang) -> String {
         };
         let mut table = vec![header.iter().map(|cell| (*cell).to_owned()).collect::<Vec<_>>()];
         for row in &language.components {
-            let label = crate::analysis::stats::component_name(row.component, lang).to_owned();
+            let label = skill_component_name(row.component, lang).to_owned();
             let Some(latest) = &row.latest else {
                 table.push(vec![label, no_data.to_owned()]);
                 continue;
             };
-            let value = |value: Option<f64>| value.map_or_else(|| no_data.to_owned(), |value| format_value(row.component, value, false));
-            let mut latest_text = format_value(row.component, latest.raw_value, false);
+            let value = |value: Option<f64>| value.map_or_else(|| no_data.to_owned(), |value| format_skill_value(row.component, value, false));
+            let mut latest_text = format_skill_value(row.component, latest.raw_value, false);
             if !row.unit.is_empty() {
                 latest_text.push(' ');
                 latest_text.push_str(&row.unit);
@@ -728,8 +829,8 @@ pub fn render_text(report: &SkillsReport, lang: Lang) -> String {
                 },
             );
             let per_week = |slope: f64| match lang {
-                Lang::En => format!("({}/wk)", format_value(row.component, slope, true)),
-                Lang::Ja => format!("（{}/週）", format_value(row.component, slope, true)),
+                Lang::En => format!("({}/wk)", format_skill_value(row.component, slope, true)),
+                Lang::Ja => format!("（{}/週）", format_skill_value(row.component, slope, true)),
             };
             let trend = match (row.trend, row.slope_per_week) {
                 (Some(trend), Some(slope)) => format!("{} {}", trend_label(trend, lang), per_week(slope)),
@@ -739,10 +840,19 @@ pub fn render_text(report: &SkillsReport, lang: Lang) -> String {
             table.push(vec![
                 label,
                 latest_text,
-                row.grade.map_or_else(|| no_data.to_owned(), |grade| grade.as_str().to_owned()),
-                row.score.map_or_else(|| no_data.to_owned(), |score| format!("{score:.2}")),
+                // Ungraded series (reaction, §6.2) have no grade by design: «—», not «no data».
+                if row.component.grade_component().is_none() {
+                    "—".to_owned()
+                } else {
+                    row.grade.map_or_else(|| no_data.to_owned(), |grade| grade.as_str().to_owned())
+                },
+                if row.component.grade_component().is_none() {
+                    "—".to_owned()
+                } else {
+                    row.score.map_or_else(|| no_data.to_owned(), |score| format!("{score:.2}"))
+                },
                 row.previous_difference
-                    .map_or_else(|| no_data.to_owned(), |value| format_value(row.component, value, true)),
+                    .map_or_else(|| no_data.to_owned(), |value| format_skill_value(row.component, value, true)),
                 value(row.moving_median),
                 value(row.typical_change),
                 beyond,
@@ -776,6 +886,24 @@ pub fn format_value(component: Component, value: f64, signed: bool) -> String {
         format!("{value:+.digits$}")
     } else {
         format!("{value:.digits$}")
+    }
+}
+
+pub fn format_skill_value(component: SkillComponent, value: f64, signed: bool) -> String {
+    match component.grade_component() {
+        Some(component) => format_value(component, value, signed),
+        None if signed => format!("{value:+.0}"),
+        None => format!("{value:.0}"),
+    }
+}
+
+pub fn skill_component_name(component: SkillComponent, lang: Lang) -> &'static str {
+    match component {
+        SkillComponent::Reaction => match lang {
+            Lang::En => "Reaction",
+            Lang::Ja => "初速",
+        },
+        _ => crate::analysis::stats::component_name(component.grade_component().expect("grade component"), lang),
     }
 }
 
@@ -820,12 +948,16 @@ fn write_table(output: &mut String, rows: &[Vec<String>]) {
 /// id). Only the component's own source counts (§8.1), and non-finite values
 /// are dropped — exactly the rows [`skills_report`] reads.
 pub fn component_series<'a>(rows: &'a [SkillSnapshotRecord], language: &str, component: Component) -> Vec<&'a SkillSnapshotRecord> {
+    skill_series(rows, language, component.into())
+}
+
+pub fn skill_series<'a>(rows: &'a [SkillSnapshotRecord], language: &str, component: SkillComponent) -> Vec<&'a SkillSnapshotRecord> {
     let mut series = rows
         .iter()
         .filter(|row| {
             row.lang == language
                 && row.component == component.as_str()
-                && row.source == SnapshotSource::for_component(component).as_str()
+                && row.source == SnapshotSource::for_skill(component).as_str()
                 && row.raw_value.is_finite()
         })
         .collect::<Vec<_>>();
@@ -858,7 +990,16 @@ pub struct SeriesPointFigures {
 /// Every point of one series with the previous difference and the moving
 /// median as they stood at that point.
 pub fn series_figures(rows: &[SkillSnapshotRecord], language: &str, component: Component, direction: Direction) -> Vec<SeriesPointFigures> {
-    let series = component_series(rows, language, component);
+    skill_series_figures(rows, language, component.into(), direction)
+}
+
+pub fn skill_series_figures(
+    rows: &[SkillSnapshotRecord],
+    language: &str,
+    component: SkillComponent,
+    direction: Direction,
+) -> Vec<SeriesPointFigures> {
+    let series = skill_series(rows, language, component);
     let points = series
         .iter()
         .map(|row| SeriesPoint {
@@ -893,6 +1034,13 @@ pub fn component_direction_and_unit(language: &str, component: Component) -> (Di
         .and_then(|thresholds| thresholds.language(language))
         .and_then(|table| table.get(component.as_str()))
         .map_or((Direction::Higher, String::new()), |row| (row.direction, row.unit.clone()))
+}
+
+pub fn skill_direction_and_unit(language: &str, component: SkillComponent) -> (Direction, String) {
+    match component.grade_component() {
+        Some(component) => component_direction_and_unit(language, component),
+        None => (Direction::Lower, "ms".to_owned()),
+    }
 }
 
 /// One component of a run in the summary's middle section (§7.1).
@@ -1004,10 +1152,12 @@ pub fn render_csv(rows: &[SkillSnapshotRecord]) -> String {
     let optional = |value: Option<f64>| value.map(|value| value.to_string()).unwrap_or_default();
     for language in snapshot_languages(rows) {
         let mut lines = Vec::new();
-        for (order, component) in Component::all().iter().copied().enumerate() {
-            let (direction, _) = component_direction_and_unit(&language, component);
-            for point in series_figures(rows, &language, component, direction) {
-                let grade = grade_component(&language, component, point.raw_value).ok();
+        for (order, component) in SkillComponent::ALL.iter().copied().enumerate() {
+            let (direction, _) = skill_direction_and_unit(&language, component);
+            for point in skill_series_figures(rows, &language, component, direction) {
+                let grade = component
+                    .grade_component()
+                    .and_then(|component| grade_component(&language, component, point.raw_value).ok());
                 let mut line = String::new();
                 let _ = write!(
                     line,

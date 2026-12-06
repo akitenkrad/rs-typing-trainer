@@ -37,7 +37,7 @@ fn expected_cells() -> BTreeMap<(&'static str, Option<u8>), DrillCell> {
     cells.insert(("fixed.warmup", None), cell(S::Normal, U::Word));
     cells.insert(("fixed.check", None), cell(S::Normal, U::Sentence));
     cells.insert(("fixed.finish", None), cell(S::Burst, U::Word));
-    let levels: [(&str, &[DrillCell]); 14] = [
+    let levels: [(&str, &[DrillCell]); 15] = [
         (
             "accuracy.gate",
             &[cell(S::Accuracy, U::Word), cell(S::Accuracy, U::Word), cell(S::Accuracy, U::Sentence)],
@@ -66,6 +66,10 @@ fn expected_cells() -> BTreeMap<(&'static str, Option<u8>), DrillCell> {
         ("speed.pacer", &[cell(S::Speed, U::Phrase), cell(S::Speed, U::Phrase)]),
         ("reach.unlock", &[cell(S::Unlock, U::Word), cell(S::Unlock, U::Word)]),
         ("japanese.spelling", &[cell(S::Spelling, U::Word), cell(S::Spelling, U::Sentence)]),
+        (
+            "reaction.quick",
+            &[cell(S::Reaction, U::Word), cell(S::Reaction, U::Phrase), cell(S::Reaction, U::Sentence)],
+        ),
         (
             "endurance.split",
             &[

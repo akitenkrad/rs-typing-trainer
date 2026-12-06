@@ -39,6 +39,8 @@ pub fn skill_label(skill: DrillSkill, lang: Lang) -> &'static str {
         (DrillSkill::Overlap, Lang::Ja) => "重なり",
         (DrillSkill::Spelling, Lang::En) => "Spelling",
         (DrillSkill::Spelling, Lang::Ja) => "綴り",
+        (DrillSkill::Reaction, Lang::En) => "Reaction",
+        (DrillSkill::Reaction, Lang::Ja) => "初速",
         (DrillSkill::Weak, Lang::En) => "Weak transitions",
         (DrillSkill::Weak, Lang::Ja) => "弱い遷移",
         (DrillSkill::Rhythm, Lang::En) => "Rhythm",
@@ -172,6 +174,10 @@ pub fn skill_description(app: &App, cell: DrillCell, lang: Lang) -> String {
         DrillSkill::Spelling => text(
             "Spelling: keep to the romaji spelling the analysis suggests",
             "綴り: 分析が勧めるローマ字の綴りに統一する",
+        ),
+        DrillSkill::Reaction => text(
+            "Reaction: start as soon as the first character appears; preview is fixed at one",
+            "初速: 最初の文字が見えたら打ち始める．先読みは 1 に固定",
         ),
         DrillSkill::Weak => text(
             "Weak transitions: more of your slow or error-prone key pairs",
@@ -374,7 +380,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         Lang::Ja => format!("[W] {minutes} 分のウォームアップ    [L] 練習言語: {practice}"),
     };
     lines.push(Line::from(Span::styled(top, Style::default().fg(theme.accent))));
-    // 14 rows since MYTASK-3640: the table follows the top line directly so
+    // The table follows the top line directly so
     // that it, the two description lines and the key guide fit 80×24.
     lines.extend(table_lines(app, &theme, lang));
 
@@ -392,8 +398,12 @@ pub fn render(frame: &mut Frame, app: &App) {
             Style::default().fg(theme.muted),
         )));
     }
-    let warning = app.mode_warning.clone().unwrap_or_default();
-    lines.push(Line::from(Span::styled(warning, Style::default().fg(theme.mistype))));
+    if let Some(warning) = app.mode_warning.as_ref().filter(|warning| !warning.is_empty()) {
+        // Fifteen skill rows fill the compact screen. A warning replaces the
+        // second description row instead of displacing the bottom key guide.
+        lines.pop();
+        lines.push(Line::from(Span::styled(warning.clone(), Style::default().fg(theme.mistype))));
+    }
 
     let preview = match lang {
         Lang::En => format!("[[]/[]] Preview: {}", app.config.session.preview_items),

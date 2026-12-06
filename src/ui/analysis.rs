@@ -1072,10 +1072,15 @@ fn grade_color(level: crate::analysis::grades::Level, theme: &Theme) -> Color {
 fn render_trend(frame: &mut Frame, app: &App, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Ratio(1, 3), Constraint::Ratio(1, 3), Constraint::Ratio(1, 3)])
+        .constraints([
+            Constraint::Ratio(1, 4),
+            Constraint::Ratio(1, 4),
+            Constraint::Ratio(1, 4),
+            Constraint::Ratio(1, 4),
+        ])
         .split(area);
     let lang = app.config.general.lang;
-    let kinds = [MetricKind::NetWpm, MetricKind::Accuracy, MetricKind::Iki];
+    let kinds = [MetricKind::NetWpm, MetricKind::Accuracy, MetricKind::Iki, MetricKind::Reaction];
     let image_enabled = app.graphics.mode != GraphicsMode::Off && app.graphics.cell_pixels.is_some();
     let mut image_specs = kinds.map(|kind| {
         if image_enabled {
@@ -1087,8 +1092,8 @@ fn render_trend(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(spec) = &mut image_specs[0] {
         spec.forecasts = trend_forecasts(app);
     }
-    // One axis for the three image charts (forecasts included) and one for the
-    // three text charts, so that a day sits in the same column in each chart.
+    // One axis for the four image charts (forecasts included) and one for the
+    // four text charts, so that a day sits in the same column in each chart.
     let image_axis = shared_trend_axis(image_specs.iter().flatten());
     let text_data = kinds.map(|kind| build_text_trend_data(&app.analysis_records, kind, lang));
     let text_axis = TrendAxis::from_dates(text_data.iter().flatten().flat_map(|data| {
@@ -1241,12 +1246,13 @@ fn render_metric_chart_text(
         MetricKind::NetWpm => Msg::TrendNetWpm.text(lang),
         MetricKind::Accuracy => Msg::TrendAccuracy.text(lang),
         MetricKind::Iki => Msg::TrendIki.text(lang),
+        MetricKind::Reaction => Msg::TrendReaction.text(lang),
     };
     let (Some(spec), Some(axis)) = (spec, axis) else {
         let current = records
             .iter()
             .rev()
-            .find(|record| kind != MetricKind::Iki || record.header.metrics_version != 0)
+            .find(|record| !matches!(kind, MetricKind::Iki | MetricKind::Reaction) || record.header.metrics_version != 0)
             .map(|record| format!("{}: {:.1}", Msg::CurrentValue.text(lang), metric_value(kind, record)))
             .unwrap_or_else(|| Msg::NoData.text(lang).to_owned());
         let text = format!("{}    {current}", Msg::TrendNeedsTwoDays.text(lang));
@@ -1427,6 +1433,7 @@ fn render_metric_chart_image(frame: &mut Frame, app: &App, area: Rect, lang: Lan
         MetricKind::NetWpm => Msg::TrendNetWpm.text(lang),
         MetricKind::Accuracy => Msg::TrendAccuracy.text(lang),
         MetricKind::Iki => Msg::TrendIki.text(lang),
+        MetricKind::Reaction => Msg::TrendReaction.text(lang),
     };
     let y_label_width = 8_u16.min(area.width.saturating_sub(1));
     let plot_area = Rect::new(
@@ -3069,7 +3076,7 @@ pub fn skills_language(app: &App) -> Option<String> {
 }
 
 struct SkillRow {
-    component: crate::analysis::grades::Component,
+    component: crate::practice::menu::skills::SkillComponent,
     points: Vec<TrendPoint>,
     /// Median of the latest runs up to each point (up to
     /// [`MOVING_MEDIAN_WINDOW`](crate::practice::menu::skills::MOVING_MEDIAN_WINDOW)
@@ -3100,7 +3107,7 @@ impl SkillRow {
     /// The grade of the latest run (the grade shown next to the name).
     fn grade(&self, language: &str) -> Option<crate::analysis::grades::ComponentGrade> {
         let latest = self.latest.as_ref()?;
-        crate::analysis::grades::grade_component(language, self.component, latest.raw_value).ok()
+        crate::analysis::grades::grade_component(language, self.component.grade_component()?, latest.raw_value).ok()
     }
 
     /// Index (G = 0 … S = 7) of the latest run's band.
@@ -3163,19 +3170,19 @@ fn running_medians(values: &[f64]) -> Vec<f64> {
 }
 
 fn skill_rows(app: &App, language: &str, since: Option<chrono::NaiveDate>) -> Vec<SkillRow> {
-    use crate::practice::menu::skills::{component_direction_and_unit, series_figures};
+    use crate::practice::menu::skills::{SkillComponent, skill_direction_and_unit, skill_series_figures};
 
     let in_period = |date: chrono::NaiveDate| since.is_none_or(|since| date >= since);
-    crate::analysis::grades::Component::all()
+    SkillComponent::ALL
         .iter()
         .copied()
         .map(|component| {
-            let (direction, unit) = component_direction_and_unit(language, component);
+            let (direction, unit) = skill_direction_and_unit(language, component);
             let lower_is_better = direction == crate::analysis::grades::Direction::Lower;
             let sign = if lower_is_better { -1.0 } else { 1.0 };
             // Figures over the whole series, then cut to the period, so the
             // median at the start of a period still uses earlier runs.
-            let all = series_figures(&app.analysis_skills.snapshots, language, component, direction);
+            let all = skill_series_figures(&app.analysis_skills.snapshots, language, component, direction);
             let medians = running_medians(&all.iter().map(|point| point.raw_value).collect::<Vec<_>>());
             let (figures, medians): (Vec<_>, Vec<_>) = all.into_iter().zip(medians).filter(|(point, _)| in_period(point.date)).unzip();
             SkillRow {
@@ -3195,10 +3202,9 @@ fn skill_rows(app: &App, language: &str, since: Option<chrono::NaiveDate>) -> Ve
                         value: sign * median,
                     })
                     .collect(),
-                bench: app
-                    .analysis_skills
-                    .bench
-                    .get(&(language.to_owned(), component))
+                bench: component
+                    .grade_component()
+                    .and_then(|component| app.analysis_skills.bench.get(&(language.to_owned(), component)))
                     .into_iter()
                     .flatten()
                     .filter(|(date, _)| in_period(*date))
@@ -3207,7 +3213,9 @@ fn skill_rows(app: &App, language: &str, since: Option<chrono::NaiveDate>) -> Ve
                         value: sign * value,
                     })
                     .collect(),
-                boundaries: crate::analysis::grades::component_score_points(language, component)
+                boundaries: component
+                    .grade_component()
+                    .and_then(|component| crate::analysis::grades::component_score_points(language, component).ok())
                     .map(|(_, points)| points.iter().map(|point| sign * point).collect())
                     .unwrap_or_default(),
                 latest: figures.last().cloned(),
@@ -3473,8 +3481,8 @@ fn truncate_text(value: &str, width: usize) -> String {
 }
 
 /// A component value with its unit (`35.1 WPM`, `96.2%`, `0.123`).
-fn skill_value_with_unit(component: crate::analysis::grades::Component, value: f64, signed: bool, unit: &str) -> String {
-    let value = crate::practice::menu::skills::format_value(component, value, signed);
+fn skill_value_with_unit(component: crate::practice::menu::skills::SkillComponent, value: f64, signed: bool, unit: &str) -> String {
+    let value = crate::practice::menu::skills::format_skill_value(component, value, signed);
     match unit {
         "" => value,
         "%" => format!("{value}%"),
@@ -3483,7 +3491,7 @@ fn skill_value_with_unit(component: crate::analysis::grades::Component, value: f
 }
 
 fn render_skill_label(frame: &mut Frame, row: &SkillRow, language: &str, lang: Lang, theme: &Theme, area: Rect) {
-    let name = component_label(row.component, lang);
+    let name = crate::practice::menu::skills::skill_component_name(row.component, lang);
     let width = usize::from(area.width);
     let Some(latest) = &row.latest else {
         let none = match lang {
@@ -3570,7 +3578,7 @@ fn render_skill_band_names(frame: &mut Frame, row: &SkillRow, language: &str, y_
         let label = if index == 0 {
             level.as_str().to_owned()
         } else {
-            let edge = crate::practice::menu::skills::format_value(row.component, row.raw(row.boundaries[index]), false);
+            let edge = crate::practice::menu::skills::format_skill_value(row.component, row.raw(row.boundaries[index]), false);
             format!("{}{}{edge}", level.as_str(), if row.lower_is_better { "≤" } else { "≥" })
         };
         let style = if Some(index) == current {

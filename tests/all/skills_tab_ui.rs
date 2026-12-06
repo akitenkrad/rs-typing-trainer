@@ -147,6 +147,7 @@ fn seeded(lang: Lang, graphics: GraphicsMode) -> (tempfile::TempDir, common::Tes
                 snapshot(run, day(offset), language, "speed", 50.0 + shift),
                 snapshot(run, day(offset), language, "accuracy", 95.0 + shift * 0.2),
                 snapshot(run, day(offset), language, "preview", 1.7 - shift * 0.02),
+                snapshot(run, day(offset), language, "reaction", 360.0 - shift * 5.0),
             ],
         )
         .unwrap();
@@ -198,6 +199,7 @@ fn skills_tab_precedes_growth_and_tab_cycles_through_it() {
         "速さ",
         "正確さ",
         "先読み",
+        "初速",
         "重なり",
         "[L]言語:日本語",
     ] {

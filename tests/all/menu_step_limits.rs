@@ -19,6 +19,7 @@ fn new_player(language: &str) -> MenuBuildInput {
         logged_keystrokes: 1_999,
         most_common_error: None,
         reach_percentile: None,
+        reaction_percentile: None,
         japanese_percentile: None,
         has_spelling_suggestion: false,
         endurance_break_recommended: false,
