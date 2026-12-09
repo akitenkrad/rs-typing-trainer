@@ -209,6 +209,13 @@ fn live_goal_update_for_a_long_step_stays_within_a_frame() {
                 let mut record = SessionRecord::from_log(config, log.clone(), Utc.with_ymd_and_hms(2026, 11, 20, 0, 0, 0).unwrap());
                 record.header.release_events = true;
                 std::hint::black_box(goal.measure(&record, &layout));
+                // The rhythm row also measures the rhythm practice (design
+                // 02 §3.6) from the same record on every keystroke.
+                if kind == GoalKind::Metronome {
+                    let mut rhythm = rs_typing_trainer::practice::rhythm::RhythmLive::default();
+                    rhythm.update(&record);
+                    std::hint::black_box(&rhythm);
+                }
                 samples.push(start.elapsed());
             }
             samples.sort();

@@ -30,6 +30,7 @@ pub mod replay;
 pub mod result;
 pub mod result_image;
 pub mod review;
+pub mod rhythm;
 pub mod settings;
 pub mod theme;
 pub mod title;

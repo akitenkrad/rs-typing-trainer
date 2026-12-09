@@ -815,39 +815,46 @@ fn save_iki_history(path: &std::path::Path, interval_ms: u64) {
     rs_typing_trainer::record::db::save(path, &record).unwrap();
 }
 
+/// Design 02 §3.6.3: the levels of `rhythm.metronome` set how often the
+/// review row is shown (① every word, ② stalled words only, ③ never), and
+/// every level keeps the rhythm practice measuring. Outside the menu the
+/// configured `rhythm.review` stays.
 #[test]
-fn rhythm_menu_levels_set_the_tempo_from_their_pacer_ratio_and_free_play_keeps_ninety_percent() {
+fn rhythm_menu_levels_set_the_review_and_free_play_keeps_the_configured_one() {
+    use rs_typing_trainer::config::RhythmReview;
+
     let mut config = base_config();
-    config.rhythm.bpm = Some(100.0);
+    config.rhythm.review = RhythmReview::Stalls;
     let mut app = test_app_at(config, chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap());
     let path = app.config.storage.db_path.clone().unwrap();
     save_iki_history(&path, 200);
-    let median = rs_typing_trainer::record::db::load_records_filtered(&path, None, None).unwrap()[0]
-        .header
-        .iki_median_ms;
     let now = Instant::now();
     open_menu(&mut app, now);
     let catalog = bundled_catalog().unwrap();
-    let mut tempos = Vec::new();
-    for level in 0..2 {
+    let expected = [
+        ("rhythm", RhythmReview::Every),
+        ("rhythm", RhythmReview::Stalls),
+        ("words", RhythmReview::Off),
+    ];
+    for (level, (mode, review)) in expected.into_iter().enumerate() {
         let row = &catalog.prescription("rhythm.metronome").unwrap().levels[level];
+        assert_eq!(row.mode, mode, "level {}", level + 1);
+        assert!(!row.settings.contains_key("pacer.ratio"), "level {}", level + 1);
         let step = &mut app.daily_menu.as_mut().unwrap().steps[1];
         step.prescription_id = "rhythm.metronome".to_owned();
+        step.level = Some(level as u8 + 1);
         step.mode = row.mode.clone();
         step.settings = row.settings.clone();
         app.menu_selected = 1;
         let at = now + Duration::from_secs(10 * (level as u64 + 1));
         start_selected_step(&mut app, at);
-        let ratio = row.settings["pacer.ratio"].as_float().unwrap();
-        assert_eq!(app.rhythm_bpm, Some(rs_typing_trainer::practice::rhythm::bpm_for_ratio(median, ratio)));
-        tempos.push(app.rhythm_bpm.unwrap());
+        assert_eq!(app.config.rhythm.review, review, "level {}", level + 1);
+        assert!(app.rhythm_live.is_some(), "level {} measures the rhythm", level + 1);
         app.handle_key_at(key(KeyCode::Esc), at + Duration::from_secs(5));
         app.handle_key_at(key(KeyCode::Esc), at + Duration::from_millis(5_100));
         assert_eq!(app.screen, Screen::Menu);
     }
-    assert!(tempos[1] > tempos[0], "level ② (95%) is faster than level ① (90%): {tempos:?}");
 
-    // Outside the menu the fixed rhythm.bpm and the 90% default are unchanged.
     app.handle_key(key(KeyCode::Esc));
     assert_eq!(app.screen, Screen::Title);
     app.config.mode.kind = ModeKind::Rhythm;
@@ -859,11 +866,8 @@ fn rhythm_menu_levels_set_the_tempo_from_their_pacer_ratio_and_free_play_keeps_n
     app.handle_key_at(key(KeyCode::Enter), later + Duration::from_millis(10));
     app.on_tick_at(Duration::from_secs(3), later + Duration::from_secs(4)).unwrap();
     assert_eq!(app.screen, Screen::Playing);
-    assert_eq!(app.rhythm_bpm, Some(100.0), "a fixed rhythm.bpm still wins outside the menu");
-    assert_eq!(
-        rs_typing_trainer::practice::rhythm::default_bpm(median),
-        rs_typing_trainer::practice::rhythm::bpm_for_ratio(median, 0.9)
-    );
+    assert_eq!(app.config.rhythm.review, RhythmReview::Stalls, "the configured review outside the menu");
+    assert!(app.rhythm_live.is_some());
 }
 
 /// MYTASK-3628: a Japanese warm-up (`words` step fed Japanese words) draws the

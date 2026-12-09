@@ -186,6 +186,12 @@ pub enum Msg {
     AxisReaction,
     AxisCorrection,
     AxisJapanese,
+    RhythmStalledTransitions,
+    RhythmNoStalls,
+    RhythmTimeline,
+    RhythmBaselineHistory,
+    RhythmBaselineSession,
+    RhythmNoBaseline,
 }
 
 impl Msg {
@@ -351,6 +357,12 @@ impl Msg {
         Self::AxisReaction,
         Self::AxisCorrection,
         Self::AxisJapanese,
+        Self::RhythmStalledTransitions,
+        Self::RhythmNoStalls,
+        Self::RhythmTimeline,
+        Self::RhythmBaselineHistory,
+        Self::RhythmBaselineSession,
+        Self::RhythmNoBaseline,
     ];
 
     pub fn text(self, lang: Lang) -> &'static str {
@@ -673,6 +685,18 @@ impl Msg {
             (Self::AxisCorrection, Lang::Ja) => "修正",
             (Self::AxisJapanese, Lang::En) => "Japanese",
             (Self::AxisJapanese, Lang::Ja) => "日本語",
+            (Self::RhythmStalledTransitions, Lang::En) => "Stalled transitions",
+            (Self::RhythmStalledTransitions, Lang::Ja) => "詰まった遷移",
+            (Self::RhythmNoStalls, Lang::En) => "none at 1.5× the baseline or more",
+            (Self::RhythmNoStalls, Lang::Ja) => "基準の 1.5 倍以上はありません",
+            (Self::RhythmTimeline, Lang::En) => "Intervals in order",
+            (Self::RhythmTimeline, Lang::Ja) => "間隔の時系列",
+            (Self::RhythmBaselineHistory, Lang::En) => "your latest 10 sessions",
+            (Self::RhythmBaselineHistory, Lang::Ja) => "直近 10 回の練習",
+            (Self::RhythmBaselineSession, Lang::En) => "this session",
+            (Self::RhythmBaselineSession, Lang::Ja) => "今回の練習",
+            (Self::RhythmNoBaseline, Lang::En) => "Too few in-word intervals for a baseline",
+            (Self::RhythmNoBaseline, Lang::Ja) => "語中の間隔が少なく基準を出せません",
         }
     }
 }

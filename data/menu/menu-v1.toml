@@ -195,14 +195,14 @@ id = "rhythm.metronome"
 component = "rhythm"
 title = { en = "Even rhythm", ja = "間隔をそろえる" }
 evidence = "hypothesis"
-evidence_note = { en = "Metronome practice is a hypothesis introduced by this app.", ja = "メトロノーム練習は本アプリで試す仮説" }
+evidence_note = { en = "Showing your stalls to even out your intervals is a hypothesis this app tries out.", ja = "詰まりを見せて間隔をそろえる練習は本アプリで試す仮説" }
 alternate = "rhythm.metronome"
 
 [[prescription.level]]
 cell = { skill = "rhythm", unit = "word" }
 mode = "rhythm"
 minutes = 4
-settings = { "pacer.ratio" = 0.90 }
+settings = { "rhythm.review" = "every" }
 focus = { en = "Keep intervals even instead of typing faster.", ja = "速く打つより，間隔をそろえる" }
 advance = { metric = "within-word-iki-cv", rule = "le-own-median", sessions = 3, source = "check", note = { en = "Keep within-word IKI CV at or below your median for three sessions.", ja = "語中 IKI の CV が自分の中央値以下の回を 3 回続ける" } }
 
@@ -210,7 +210,7 @@ advance = { metric = "within-word-iki-cv", rule = "le-own-median", sessions = 3,
 cell = { skill = "rhythm", unit = "word" }
 mode = "rhythm"
 minutes = 4
-settings = { "pacer.ratio" = 0.95 }
+settings = { "rhythm.review" = "stalls" }
 focus = { en = "Keep intervals even instead of typing faster.", ja = "速く打つより，間隔をそろえる" }
 advance = { metric = "within-word-iki-cv", rule = "le-own-median", sessions = 3, source = "check", note = { en = "Keep within-word IKI CV at or below your median for three sessions.", ja = "語中 IKI の CV が自分の中央値以下の回を 3 回続ける" } }
 
@@ -218,8 +218,8 @@ advance = { metric = "within-word-iki-cv", rule = "le-own-median", sessions = 3,
 cell = { skill = "rhythm", unit = "word" }
 mode = "words"
 minutes = 4
-settings = { "pacer.enabled" = false }
-focus = { en = "Keep the same even rhythm without the beat.", ja = "拍がなくても間隔をそろえる" }
+settings = { "pacer.enabled" = false, "rhythm.review" = "off" }
+focus = { en = "Keep the intervals even without the review.", ja = "振り返りがなくても間隔をそろえる" }
 advance = { metric = "within-word-iki-cv", rule = "le-own-median", sessions = 3, source = "check", note = { en = "Keep within-word IKI CV at or below your median for three sessions.", ja = "語中 IKI の CV が自分の中央値以下の回を 3 回続ける" } }
 
 [[prescription]]

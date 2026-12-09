@@ -378,8 +378,11 @@ pub struct App {
     pub unlock_state: Option<UnlockState>,
     pub new_unlocked_key: Option<char>,
     pub keyboard_fade: HashMap<String, crate::practice::keyboard_fade::KeyFade>,
-    pub rhythm_bpm: Option<f64>,
-    pub rhythm_deviation_ms: Option<f64>,
+    /// The rhythm practice of the session (design 02 §3.6): a `rhythm`
+    /// session or one whose live goal is the rhythm row. Its baseline is read
+    /// when the session starts; it is measured after every keystroke and
+    /// kept for the result screen.
+    pub rhythm_live: Option<crate::practice::rhythm::RhythmLive>,
     pub burst_series: BurstSeries,
     pub endurance_comparison: Option<EnduranceComparison>,
     pub recovery_metrics: RecoveryMetrics,
@@ -465,7 +468,6 @@ pub struct GameState {
     pub elapsed: Duration,
     pub retry_prompt: Option<GeneratedPrompt>,
     pub current_is_retry: bool,
-    pub last_rhythm_beat: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -627,8 +629,7 @@ impl App {
             unlock_state: None,
             new_unlocked_key: None,
             keyboard_fade: HashMap::new(),
-            rhythm_bpm: None,
-            rhythm_deviation_ms: None,
+            rhythm_live: None,
             burst_series: BurstSeries::default(),
             endurance_comparison: None,
             recovery_metrics: RecoveryMetrics::default(),
@@ -760,7 +761,6 @@ impl App {
             elapsed: first_shown,
             retry_prompt: None,
             current_is_retry: false,
-            last_rhythm_beat: 0,
         });
         app.screen = Screen::Playing;
         app
@@ -3425,7 +3425,7 @@ impl App {
         self.adaptive_candidates.clear();
         self.adaptive_result.clear();
         self.mode_warning = None;
-        self.rhythm_deviation_ms = None;
+        self.rhythm_live = None;
         self.endurance_comparison = None;
         self.recovery_metrics = RecoveryMetrics::default();
         self.keyboard_fade = if !is_bench && self.config.keyboard.show == "auto" {
@@ -3447,32 +3447,6 @@ impl App {
             .menu_active_step
             .and_then(|index| self.daily_menu.as_ref().and_then(|menu| menu.steps.get(index)))
             .cloned();
-        // §4.2 (MYTASK-3619): a menu level's `pacer.ratio` sets the rhythm
-        // tempo (own median IKI speed × ratio), overriding a fixed
-        // `rhythm.bpm`. Outside the menu the tempo stays as before.
-        let menu_rhythm_ratio = active_menu_step
-            .as_ref()
-            .filter(|step| step.settings.contains_key("pacer.ratio"))
-            .map(|_| self.config.pacer.ratio);
-        self.rhythm_bpm = (!is_bench && self.config.mode.kind == ModeKind::Rhythm).then(|| {
-            let median_iki = || {
-                let mut values = records
-                    .iter()
-                    .filter(|record| record.header.metrics_version > 0 && record.header.iki_median_ms > 0.0)
-                    .map(|record| record.header.iki_median_ms)
-                    .collect::<Vec<_>>();
-                values.sort_by(f64::total_cmp);
-                values.get(values.len() / 2).copied().unwrap_or(0.0)
-            };
-            match menu_rhythm_ratio {
-                Some(ratio) => crate::practice::rhythm::bpm_for_ratio(median_iki(), ratio),
-                None => self
-                    .config
-                    .rhythm
-                    .bpm
-                    .unwrap_or_else(|| crate::practice::rhythm::default_bpm(median_iki())),
-            }
-        });
         if !is_bench && self.config.mode.kind == ModeKind::Unlock {
             let state = db::load_unlock_state(&db_path, &self.config.keyboard.layout)
                 .ok()
@@ -3764,9 +3738,17 @@ impl App {
             elapsed: Duration::ZERO,
             retry_prompt: None,
             current_is_retry: false,
-            last_rhythm_beat: 0,
         });
         self.menu_live_goal = self.build_live_goal(session_duration, &records);
+        // Design 02 §3.6: the rhythm practice of a `rhythm` session and of
+        // the rhythm row's goal (a table cell or today's step, whatever its
+        // mode). Its baseline is read here, once.
+        let rhythm_goal = self
+            .menu_live_goal
+            .as_ref()
+            .is_some_and(|state| state.goal.kind == crate::practice::menu::live_goal::GoalKind::Metronome);
+        self.rhythm_live =
+            (!is_bench && (self.config.mode.kind == ModeKind::Rhythm || rhythm_goal)).then(|| crate::practice::rhythm::RhythmLive::new(&records));
         self.screen = Screen::Playing;
     }
 
@@ -4103,18 +4085,30 @@ impl App {
     /// Re-measure the live goal after a keystroke (MYTASK-3633). The live log
     /// becomes a record through `SessionRecord::from_log`, as the finished
     /// step does, so the HUD shows the values that are recorded and judged.
+    ///
+    /// The rhythm practice (design 02 §3.6) is measured from the same
+    /// record.
     fn update_live_goal(&mut self) {
-        let Some(mut state) = self.menu_live_goal.take() else { return };
-        if let Some(game) = self.game.as_ref() {
-            let elapsed_us = game.session.log().keystrokes.last().map_or(0, |key| key.t_us);
-            let mut log = game.session.log().clone();
-            log.duration_us = state.goal.live_duration_us(elapsed_us);
-            let mut record = SessionRecord::from_log(&self.config, log, game.started_wall);
-            // As the finished session is saved (the rollover row needs it).
-            record.header.release_events = self.release_events_supported;
-            state.update(&record, Duration::from_micros(elapsed_us), self.practice_layout());
+        if self.menu_live_goal.is_none() && self.rhythm_live.is_none() {
+            return;
         }
-        self.menu_live_goal = Some(state);
+        let Some(game) = self.game.as_ref() else { return };
+        let elapsed_us = game.session.log().keystrokes.last().map_or(0, |key| key.t_us);
+        let mut log = game.session.log().clone();
+        log.duration_us = self
+            .menu_live_goal
+            .as_ref()
+            .map_or(elapsed_us, |state| state.goal.live_duration_us(elapsed_us));
+        let mut record = SessionRecord::from_log(&self.config, log, game.started_wall);
+        // As the finished session is saved (the rollover row needs it).
+        record.header.release_events = self.release_events_supported;
+        if let Some(mut state) = self.menu_live_goal.take() {
+            state.update(&record, Duration::from_micros(elapsed_us), self.practice_layout());
+            self.menu_live_goal = Some(state);
+        }
+        if let Some(rhythm) = self.rhythm_live.as_mut() {
+            rhythm.update(&record);
+        }
     }
 
     /// Called once per render tick. Drives countdown / animation / timeout.
@@ -4164,19 +4158,6 @@ impl App {
             game.elapsed = elapsed;
             game.session.tick(elapsed)
         };
-        if self.config.mode.kind == ModeKind::Rhythm
-            && let (Some(game), Some(bpm)) = (self.game.as_mut(), self.rhythm_bpm)
-        {
-            let beat = crate::practice::rhythm::beat_index(bpm, game.elapsed);
-            if beat > game.last_rhythm_beat {
-                let divisor = u64::from(crate::practice::rhythm::display_divisor(bpm));
-                let reached_display_beat = beat / divisor > game.last_rhythm_beat / divisor;
-                if self.config.rhythm.bell && reached_display_beat {
-                    eprint!("\x07");
-                }
-                game.last_rhythm_beat = beat;
-            }
-        }
         if tick.session_finished {
             self.finish_game(now);
             return Ok(());
@@ -4329,17 +4310,8 @@ impl App {
             );
         }
         self.recovery_metrics = crate::practice::recovery::recovery_metrics(&record.log);
-        if self.config.mode.kind == ModeKind::Rhythm
-            && let Some(bpm) = self.rhythm_bpm
-        {
-            let times = record
-                .log
-                .keystrokes
-                .iter()
-                .filter(|key| key.kind == crate::engine::session::KeystrokeKind::Char)
-                .map(|key| Duration::from_micros(key.t_us))
-                .collect::<Vec<_>>();
-            self.rhythm_deviation_ms = Some(crate::practice::rhythm::median_beat_deviation_ms(bpm, &times));
+        if let Some(rhythm) = self.rhythm_live.as_mut() {
+            rhythm.update(&record);
         }
         if self.config.mode.kind == ModeKind::Endurance {
             self.endurance_comparison = Some(crate::practice::session_variants::compare_endurance_log(&record.log));

@@ -108,13 +108,25 @@ hide_typed = false
 
 ## Rhythm practice
 
-`rhythm` flashes one beat per intended keystroke and scores median absolute deviation from the nearest beat together with accuracy. When `bpm` is omitted, the initial rate is 90% of the rate converted from the user's median IKI. A practice-menu step of `rhythm.metronome` uses its level's ratio instead (see [Practice menu](#practice-menu)). `bell = true` also emits the terminal bell, which may be silent in some terminals. Imposing a metronome is not generally useful for an already skilled typist, so whether to suggest it is decided by the [practice menu](#practice-menu) from the rhythm grade, not by the title screen.
+`rhythm` has you type at your own pace and shows, on the letters themselves, where you stalled. There is no metronome any more: a visual beat cannot be followed below about 460 ms between beats (Repp 2003), far slower than keystrokes, and following a beat slows the transitions you are already fast at. The goal is to smooth out the stalls on your hard transitions, not to type at an even tempo; skilled typists do not, so the [practice menu](#practice-menu) suggests it only when the rhythm grade lags behind the other axes.
+
+- **Baseline interval.** When the session starts, the within-word intervals of your latest 10 sessions in the same language (any mode) are pooled and their median becomes the baseline. The within-word intervals are those behind the rhythm grade's CV: neighbouring correct letters of a word, never across a mistype or Backspace, never the pause before a word. With fewer than 30 such intervals the median of this session's own within-word intervals stands in, and nothing is marked until it has 8. The baseline does not move during the session (only the stand-in median grows with the session).
+- **Stalls.** A within-word interval of 1.5 times the baseline or more is a slight stall (yellow), 2 times or more a stall (red). The pause before a word is never a stall.
+- **Review row (word prompts).** Where the playing screen used to show the pendulum, two rows show the word you finished last until you finish the next one: its letters one cell apart and, right under each gap, a bar of that interval against the baseline (full at 2.5 times; normal, yellow or red). The longest interval is noted on the right, for example `r→e 410 ms (×2.3)`, dimmed below 1.5 times. A Japanese word shows its kana before the romaji, and the bars sit between the romaji letters. On a narrow terminal the kana go first, then the letters are cut to a window around the longest interval (`…` marks a cut side), then the note.
+- **Marks in running text.** In sentences and passages the review row is replaced by marks in the marker row above the text being typed: `▿` (yellow) or `▼` (red) over the letter typed after a stall. The pacer and ghost marks win a shared column.
+- **Live band.** The rhythm row's live goal (`Recent intervals`) draws the latest 24 within-word intervals on the fixed scale of the baseline, with a gap at each word boundary and the stalls coloured, so a run of stalls stays tall.
+- **Result.** The result screen adds the baseline, the stalled transitions (up to five, most frequent first, with their count and mean interval) — candidates for the transition drills — and the time series of the within-word intervals in typing order (two rows of blocks, word boundaries as gaps, stalls coloured; a long session is drawn by the largest interval of each stretch). The distribution of the intervals stays.
+- **Live stall (optional).** With `live_stall = true`, the cursor turns the warning colour when 1.5 times the baseline has passed since your last keystroke inside a word. It is off by default: feedback while typing is easy to lean on (the guidance hypothesis, Salmoni et al. 1984), so by default the feedback comes after each word.
+
+The review row and the marks are shown for a `rhythm` session and whenever the live goal is the rhythm row (its table cells and today's `rhythm.metronome` steps). `review` chooses when: `every` word, only words with a stall (`stalls`), or never (`off`).
 
 ```toml
 [rhythm]
-# bpm = 270.0 # optional; derived from the user's median IKI by default
-bell = false
+review = "every"     # "every", "stalls" or "off"
+live_stall = false
 ```
+
+The `bpm` and `bell` keys of earlier versions are still accepted and ignored.
 
 ## Burst and endurance
 
@@ -303,7 +315,7 @@ Evidence strength uses five levels. None is “strong”: no typing-training int
 | `transition.ngram` | N-gram transition drill | Transitions (alternate): isolate a transition, then return to words | ① `ngram`, `pairs` | The prescription check (R3, against control transitions) finds it effective | `weak` |
 | `preview.wide` | Widen preview | Preview: look at the next word, not the character being typed | ① `sentence`, preview 3, typed text hidden → ② preview 2 → ③ preview 1, typed text shown | Word-onset ratio at or below your median, three times in a row (check) | `phenomenon` |
 | `preview.phrase` | Read through phrases | Preview (alternate): start reading the next phrase at the boundary | ① `phrase`, long course, preview 2 → ② mixed course, preview 1 | Same as `preview.wide` | `weak` |
-| `rhythm.metronome` | Even rhythm | Rhythm: keep intervals even rather than faster | ① `rhythm` → ② `rhythm` → ③ `words` without the beat | Within-word IKI CV at or below your median, three times in a row (check) | `hypothesis` |
+| `rhythm.metronome` | Even rhythm | Rhythm: keep intervals even rather than faster | ① `rhythm`, review row after every word → ② `rhythm`, review row after stalled words only → ③ `words` without the review row | Within-word IKI CV at or below your median, three times in a row (check) | `hypothesis` |
 | `recovery.retry` | Recover after errors | Recovery: correct and return to the prior pace without stopping | ① `sentence`, `advance`, retry on error → ② without retry | Post-error excess time at or below your median, three times in a row (check) | `hypothesis` |
 | `overlap.burst` | Relaxed rollover | Overlap: the next press may come before the prior release; stay relaxed | ① `burst` → ② `phrase`, short course, pacer ratio 1.05 | Rollover rate at or above your median, three times in a row (check) | `correlational` |
 | `speed.pacer` | Follow a faster pacer | Speed: follow a slightly faster pace, but stop chasing when accuracy breaks | ① `phrase`, pacer ratio 1.05 → ② 1.10 | Reach the pacer target at 95% accuracy or better, three sessions in a row (step) | `medium` |
@@ -315,7 +327,7 @@ Evidence strength uses five levels. None is “strong”: no typing-training int
 Notes on how the current implementation runs these levels:
 
 - `words`, `ngram` and `romaji` levels of `reach.unlock`, `transition.*` and `japanese.spelling` use the targets described in [Targets in the prompts](#targets-in-the-prompts).
-- The `rhythm` levels play at the level's `pacer.ratio` times the rate derived from your median IKI: 90% at level ① and 95% at level ②. During the menu this replaces a fixed `rhythm.bpm`; outside the menu the rhythm mode keeps its own default (90%, or `rhythm.bpm`).
+- The `rhythm.metronome` levels take the review row away step by step (bandwidth feedback, Sherwood 1988): level ① sets `rhythm.review = "every"`, ② `"stalls"` and ③ `"off"`, so ③ checks whether the same CV holds without it. Outside the menu the configured `rhythm.review` applies.
 - Every `endurance.split` level lasts 3 minutes (the long-text limit); the levels do not lengthen the session, so moving up only means meeting the condition again. `endurance.minutes` follows the step time.
 - The spelling-usage rate of `japanese.spelling` is the share of the suggested kana's occurrences in the check step that were typed with the suggested spelling (each completed item is split into kana and spellings as the spelling analysis does). A step without a suggestion, or a check step that never typed the kana, leaves the condition undetermined.
 - `blind.fade` is offered by rule 4 of [How weaknesses are chosen](#how-weaknesses-are-chosen).

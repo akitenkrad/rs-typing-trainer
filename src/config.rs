@@ -544,12 +544,32 @@ pub struct GateConfig {
     pub min_accuracy: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// The rhythm practice (`[rhythm]`, design 02 §3.6). The metronome of
+/// earlier versions is gone: its `bpm` and `bell` keys are still accepted in
+/// a configuration file and ignored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RhythmConfig {
+    /// When the review row of the last word is shown.
     #[serde(default)]
-    pub bpm: Option<f64>,
+    pub review: RhythmReview,
+    /// Colour the cursor when the time since the last keystroke inside a
+    /// word reaches 1.5 times the baseline interval (§3.6.2 5).
     #[serde(default)]
-    pub bell: bool,
+    pub live_stall: bool,
+}
+
+/// `rhythm.review`: when the review row of the last typed word (and, in
+/// running text, the stall marks above the prompt) is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RhythmReview {
+    /// After every word.
+    #[default]
+    Every,
+    /// Only after a word with an interval of 1.5 times the baseline or more.
+    Stalls,
+    /// Never.
+    Off,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1194,11 +1214,10 @@ impl Config {
             || self.session.preview_items > 3
             || !(10..=15).contains(&self.burst.words)
             || !(3..=5).contains(&self.endurance.minutes)
-            || self.rhythm.bpm.is_some_and(|bpm| bpm <= 0.0)
         {
             return Err(ConfigError::UnknownKeyboardSetting {
                 field: "training",
-                value: "adaptive/phrase settings, preview, rhythm, burst, or endurance".to_owned(),
+                value: "adaptive/phrase settings, preview, burst, or endurance".to_owned(),
             });
         }
         if self.pacer.ratio <= 0.0 || self.pacer.min_wpm <= 0.0 || self.unlock.target_wpm <= 0.0 || !(0.0..=1.0).contains(&self.gate.min_accuracy) {

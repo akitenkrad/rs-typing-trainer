@@ -56,7 +56,6 @@ fn configuration_tables_match_every_struct_default() {
         "drill.unit",
         "menu.languages",
         "metrics.db_path",
-        "rhythm.bpm",
         "storage.db_path",
     ];
     for path in ["docs/configuration.md", "docs/configuration.ja.md"] {

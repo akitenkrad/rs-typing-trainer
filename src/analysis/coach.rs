@@ -877,7 +877,11 @@ fn practice_for_component(component: Component, lang: Lang) -> &'static str {
             "Use words in stop mode and prioritize clean input.",
             "words を stop で使い，正確な入力を優先する．",
         ),
-        Component::Rhythm => local_ref(lang, "Use rhythm mode at a comfortable BPM.", "rhythm を無理のない BPM で練習する．"),
+        Component::Rhythm => local_ref(
+            lang,
+            "Use rhythm mode and smooth out the stalls it shows.",
+            "rhythm で示される詰まりをならす．",
+        ),
         Component::Preview => local_ref(lang, "Use sentence mode with one preview item.", "sentence で先読み 1 を使う．"),
         Component::Overlap => local_ref(lang, "Use words mode and release each key lightly.", "words でキーを軽く離す練習をする．"),
     }

@@ -330,16 +330,18 @@ fn metronome_cv_is_the_judged_value_and_has_no_baseline_without_checks() {
 }
 
 #[test]
-fn metronome_in_rhythm_mode_keeps_the_beat_row_and_the_meter() {
+fn metronome_in_rhythm_mode_shows_the_review_row_and_the_meter() {
     let mut app = menu_app(Lang::Ja, vec![prescription_step("rhythm.metronome", 1)]);
     let started = start_step(&mut app, Instant::now());
     type_keys(&mut app, started, 30, uneven, |_| false);
     let rows = render(&app, 80, 24);
     let text = compact(&rows);
-    assert!(text.contains("拍") && text.contains("語中CV") && text.contains("直近の間隔"), "{text}");
-    let beat = rows.iter().position(|row| row.contains("BPM")).unwrap();
+    assert!(text.contains("語中CV") && text.contains("直近の間隔"), "{text}");
+    assert!(!text.contains("BPM") && !text.contains('●'), "no metronome is left:\n{text}");
+    // The review row of the last word: a transition with its interval.
+    let review = rows.iter().position(|row| row.contains('→') && row.contains("ms")).expect("review row");
     let meter = rows.iter().position(|row| row.contains("CV")).unwrap();
-    assert_ne!(beat, meter);
+    assert!(review < meter, "the review row sits where the pendulum was:\n{}", rows.join("\n"));
 }
 
 #[test]

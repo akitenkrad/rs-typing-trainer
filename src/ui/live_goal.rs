@@ -338,25 +338,6 @@ pub fn render_meter(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
 }
 
-/// Recent within-word intervals as a band of block characters, scaled to
-/// twice the median interval (a flat band is an even rhythm).
-fn interval_band(intervals: &[f64]) -> String {
-    const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let recent = &intervals[intervals.len().saturating_sub(RECENT_INTERVALS)..];
-    let mut sorted = recent.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0).max(1.0);
-    recent
-        .iter()
-        .map(|value| {
-            let level = ((value / (median * 2.0)) * (LEVELS.len() - 1) as f64)
-                .round()
-                .clamp(0.0, (LEVELS.len() - 1) as f64);
-            LEVELS[level as usize]
-        })
-        .collect()
-}
-
 /// The line under the meter; it replaces the combo/errors/accuracy row.
 pub fn render_note(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     let (Some(state), Some(game)) = (playing_goal(app), app.game.as_ref()) else {
@@ -430,12 +411,27 @@ pub fn render_note(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
             }
         }
         GoalKind::Metronome => {
+            // Design 02 §3.6.2 3: heights against the fixed baseline, a gap
+            // at each word boundary and the stalls coloured.
             spans.push(Span::styled(if ja { "直近の間隔 " } else { "Recent intervals " }, muted));
-            let band = interval_band(&measure.intervals);
+            let band = app
+                .rhythm_live
+                .as_ref()
+                .map(|rhythm| crate::ui::rhythm::band_spans(&rhythm.snapshot, RECENT_INTERVALS, theme))
+                .unwrap_or_default();
             if band.is_empty() {
-                spans.push(Span::styled(if ja { "（まだありません）" } else { "(none yet)" }, muted));
+                spans.push(Span::styled(
+                    if measure.intervals.is_empty() {
+                        if ja { "（まだありません）" } else { "(none yet)" }
+                    } else if ja {
+                        "（基準を測定中）"
+                    } else {
+                        "(measuring your baseline)"
+                    },
+                    muted,
+                ));
             } else {
-                spans.push(Span::styled(band, Style::default().fg(tone_color(goal.tone(measure), theme))));
+                spans.extend(band);
             }
         }
         GoalKind::Pacer => {
@@ -1072,6 +1068,11 @@ pub fn result_report(app: &App, width: u16, theme: &Theme) -> Option<GoalReport>
             ));
             details.extend(judged_on_check(goal, ja, theme));
             details.extend(progress_lines(app, goal, measure, lang, theme));
+            // Design 02 §3.6.2 4: the stalled transitions and the time series
+            // before the distribution.
+            if let Some(snapshot) = crate::ui::rhythm::result_snapshot(app) {
+                chart.extend(crate::ui::rhythm::result_lines(snapshot, lang, chart_width, usize::MAX, theme));
+            }
             if !sorted.is_empty() {
                 const LEVELS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
                 let high = (median_ms * 2.0).max(1.0);

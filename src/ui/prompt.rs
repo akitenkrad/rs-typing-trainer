@@ -29,7 +29,7 @@ use crate::graphics::GraphicsMode;
 use crate::i18n::{Lang, Msg};
 use crate::ui::bigtext::{BigTextSize, BitmapFont, RenderedBigText, StyledCharacter, font, render_fallback_row, window_by_widths, window_range};
 use crate::ui::bigtext_image::{BigTileSpec, image_cell_height};
-use crate::ui::playing::{mistype_flash_active, progress_positions};
+use crate::ui::playing::{PromptMarkers, live_stall_active, mistype_flash_active, prompt_markers};
 use crate::ui::theme::Theme;
 
 /// Card chrome: border plus inner padding.
@@ -73,6 +73,14 @@ fn prompt_kind(app: &App, game: &GameState) -> PromptKind {
     }
 }
 
+/// Whether the prompt being typed is running text (a sentence or a passage,
+/// English or Japanese) rather than one word at a time.
+pub(crate) fn is_running_text(app: &App) -> bool {
+    app.game
+        .as_ref()
+        .is_some_and(|game| matches!(prompt_kind(app, game), PromptKind::Sentence | PromptKind::Japanese { sentence: true }))
+}
+
 /// Everything the prompt renderers need about the current frame.
 struct Ctx<'a> {
     app: &'a App,
@@ -81,6 +89,9 @@ struct Ctx<'a> {
     lang: Lang,
     blind: bool,
     flashing: bool,
+    /// The rhythm practice's live stall (`rhythm.live_stall`): the cursor
+    /// takes the warning colour.
+    stalled: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -94,6 +105,7 @@ impl<'a> Ctx<'a> {
             lang: app.config.general.lang,
             blind,
             flashing: !blind && mistype_flash_active(app),
+            stalled: !blind && live_stall_active(app),
         })
     }
 
@@ -118,6 +130,8 @@ impl<'a> Ctx<'a> {
     fn current_style(&self) -> Style {
         if self.flashing {
             Style::default().fg(Color::Black).bg(self.theme.mistype).add_modifier(Modifier::BOLD)
+        } else if self.stalled {
+            Style::default().fg(Color::Black).bg(self.theme.warning).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(self.theme.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED)
         }
@@ -130,7 +144,13 @@ impl<'a> Ctx<'a> {
 
     fn caret_style(&self) -> Style {
         Style::default()
-            .fg(if self.flashing { self.theme.mistype } else { self.theme.accent })
+            .fg(if self.flashing {
+                self.theme.mistype
+            } else if self.stalled {
+                self.theme.warning
+            } else {
+                self.theme.accent
+            })
             .add_modifier(Modifier::BOLD)
     }
 
@@ -282,7 +302,7 @@ pub(crate) fn rows(app: &App, size: Option<BigTextSize>, width: u16) -> u16 {
         return 3;
     };
     let kind = prompt_kind(app, ctx.game);
-    let markers = u16::from(progress_positions(app).is_some());
+    let markers = u16::from(prompt_markers(app).is_some());
     let Some(size) = size else {
         let content_width = card_content_width(width.saturating_sub(2), kind);
         let (segments, gaps) = card_segments(&ctx, kind, content_width);
@@ -474,22 +494,28 @@ fn wrap_graphemes(graphemes: &[String], width: usize) -> Vec<(usize, usize)> {
     ranges
 }
 
-/// A row of pacer (`▾`) and ghost (`◆`, `◇` when both coincide) markers.
-/// `columns[p]` is the column of character position `p` (one entry per
-/// position, including the end of the text).
-fn marker_row(columns: &[usize], pacer: Option<usize>, ghost: Option<usize>, theme: &Theme) -> Line<'static> {
+/// A row of pacer (`▾`) and ghost (`◆`, `◇` when both coincide) markers,
+/// and of the rhythm practice's stall marks (`▿` yellow, `▼` red) under
+/// them: a pacer or ghost mark wins a shared column. `columns[p]` is the
+/// column of character position `p` (one entry per position, including the
+/// end of the text); the markers' positions are indexes of `columns` (see
+/// [`row_markers`]).
+fn marker_row(columns: &[usize], markers: &PromptMarkers, theme: &Theme) -> Line<'static> {
     let width = columns.last().copied().unwrap_or(0) + 1;
     let mut cells = vec![(' ', Style::default()); width];
     let column_of = |position: usize| columns[position.min(columns.len() - 1)].min(width - 1);
-    if let Some(position) = pacer {
-        cells[column_of(position)] = ('▾', Style::default().fg(theme.warning));
+    for (position, level) in &markers.stalls {
+        cells[column_of(*position)] = stall_mark(*level, theme);
     }
-    if let Some(position) = ghost {
-        let column = column_of(position);
-        cells[column] = if cells[column].0 == ' ' {
-            ('◆', Style::default().fg(theme.accent))
-        } else {
+    if let Some(index) = markers.pacer {
+        cells[column_of(index)] = ('▾', Style::default().fg(theme.warning));
+    }
+    if let Some(index) = markers.ghost {
+        let column = column_of(index);
+        cells[column] = if cells[column].0 == '▾' {
             ('◇', Style::default().fg(theme.accent))
+        } else {
+            ('◆', Style::default().fg(theme.accent))
         };
     }
     Line::from(
@@ -498,6 +524,31 @@ fn marker_row(columns: &[usize], pacer: Option<usize>, ghost: Option<usize>, the
             .map(|(symbol, style)| Span::styled(symbol.to_string(), style))
             .collect::<Vec<_>>(),
     )
+}
+
+/// The markers of one row of text that starts at prompt position `start`
+/// and holds `len` positions: the pacer and the ghost are clamped to the
+/// row as before, the stall marks off the row are dropped.
+fn row_markers(markers: &PromptMarkers, start: usize, len: usize) -> PromptMarkers {
+    PromptMarkers {
+        pacer: markers.pacer.map(|position| position.saturating_sub(start)),
+        ghost: markers.ghost.map(|position| position.saturating_sub(start)),
+        stalls: markers
+            .stalls
+            .iter()
+            .filter(|(position, _)| *position >= start && *position - start < len)
+            .map(|(position, level)| (position - start, *level))
+            .collect(),
+    }
+}
+
+/// The mark of a stall in running text (design 02 §3.6.2 2).
+fn stall_mark(level: crate::practice::rhythm::StallLevel, theme: &Theme) -> (char, Style) {
+    let color = crate::ui::playing::stall_color(level, theme);
+    match level {
+        crate::practice::rhythm::StallLevel::Stall => ('▼', Style::default().fg(color).add_modifier(Modifier::BOLD)),
+        _ => ('▿', Style::default().fg(color)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -543,26 +594,31 @@ fn big_window(text: &str, range: std::ops::Range<usize>, current: usize, ctx: &C
 }
 
 fn big_marker_line(ctx: &Ctx<'_>, rendered: &RenderedBigText, range: &std::ops::Range<usize>) -> Option<Line<'static>> {
-    let (pacer, ghost) = progress_positions(ctx.app)?;
+    let all = prompt_markers(ctx.app)?;
     let mut markers = Vec::new();
-    if let Some(position) = pacer
-        && range.start <= position
-        && position <= range.end
-    {
-        markers.push((
-            position.saturating_sub(range.start).min(range.len()),
-            '▾',
-            Style::default().fg(ctx.theme.warning),
-        ));
+    for (position, level) in &all.stalls {
+        if range.start <= *position && *position < range.end {
+            let (symbol, style) = stall_mark(*level, ctx.theme);
+            markers.push((position - range.start, symbol, style));
+        }
     }
-    if let Some(position) = ghost
+    if let Some(position) = all.pacer
         && range.start <= position
         && position <= range.end
     {
         let relative = position.saturating_sub(range.start).min(range.len());
-        if let Some(marker) = markers.iter_mut().find(|marker| marker.0 == relative) {
+        markers.retain(|marker| marker.0 != relative);
+        markers.push((relative, '▾', Style::default().fg(ctx.theme.warning)));
+    }
+    if let Some(position) = all.ghost
+        && range.start <= position
+        && position <= range.end
+    {
+        let relative = position.saturating_sub(range.start).min(range.len());
+        if let Some(marker) = markers.iter_mut().find(|marker| marker.0 == relative && marker.1 == '▾') {
             marker.1 = '◇';
         } else {
+            markers.retain(|marker| marker.0 != relative);
             markers.push((relative, '◆', Style::default().fg(ctx.theme.accent)));
         }
     }
@@ -918,8 +974,8 @@ fn word_segment(ctx: &Ctx<'_>) -> Segment {
     }
     columns.push(column + 1);
     let mut rows = Vec::new();
-    if let Some((pacer, ghost)) = progress_positions(ctx.app) {
-        rows.push(marker_row(&columns, pacer, ghost, ctx.theme));
+    if let Some(markers) = prompt_markers(ctx.app) {
+        rows.push(marker_row(&columns, &markers, ctx.theme));
     }
     let cursor = rows.len();
     rows.push(cells_line(&cells));
@@ -954,7 +1010,7 @@ fn sentence_segment(ctx: &Ctx<'_>, width: usize, card: bool, with_markers: bool)
     } else {
         visible.len().saturating_sub(1)
     };
-    let markers = if with_markers { progress_positions(ctx.app) } else { None };
+    let markers = if with_markers { prompt_markers(ctx.app) } else { None };
     let mut rows = Vec::new();
     let mut cursor_row = 0;
     for (start, end) in wrap_graphemes(visible, width.max(1)) {
@@ -965,10 +1021,9 @@ fn sentence_segment(ctx: &Ctx<'_>, width: usize, card: bool, with_markers: bool)
                 .map(|grapheme| UnicodeWidthStr::width(grapheme.as_str()))
                 .sum::<usize>()
         };
-        if current_row && let Some((pacer, ghost)) = markers {
+        if current_row && let Some(markers) = markers.as_ref() {
             let columns = (start..=end).map(column_of).collect::<Vec<_>>();
-            let relative = |position: usize| position.saturating_sub(display_start).saturating_sub(start);
-            rows.push(marker_row(&columns, pacer.map(relative), ghost.map(relative), ctx.theme));
+            rows.push(marker_row(&columns, &row_markers(markers, display_start + start, end - start), ctx.theme));
         }
         let spans = visible[start..end]
             .iter()
@@ -1056,7 +1111,7 @@ fn japanese_segments(ctx: &Ctx<'_>, width: usize, with_markers: bool) -> Vec<Seg
             style
         }
     });
-    let markers = if with_markers { progress_positions(ctx.app) } else { None };
+    let markers = if with_markers { prompt_markers(ctx.app) } else { None };
 
     let mut segments = Vec::with_capacity(3);
     for (index, (body, cursor)) in [(surface, surface_cursor), (kana, completed), (romaji, game.typed_index)]
@@ -1080,7 +1135,7 @@ fn japanese_segments(ctx: &Ctx<'_>, width: usize, with_markers: bool) -> Vec<Seg
             let label = if line_index == 0 { labels[index] } else { "" };
             if index == 2
                 && line_index == cursor_line
-                && let Some((pacer, ghost)) = markers
+                && let Some(markers) = markers.as_ref()
             {
                 let mut columns = Vec::with_capacity(line.len() + 1);
                 let mut column = label_column;
@@ -1089,8 +1144,7 @@ fn japanese_segments(ctx: &Ctx<'_>, width: usize, with_markers: bool) -> Vec<Seg
                     column += UnicodeWidthStr::width(cell.0.as_str());
                 }
                 columns.push(column);
-                let relative = |position: usize| position.saturating_sub(start);
-                rows.push(marker_row(&columns, pacer.map(relative), ghost.map(relative), ctx.theme));
+                rows.push(marker_row(&columns, &row_markers(markers, start, line.len()), ctx.theme));
             }
             if line_index == cursor_line {
                 segment_cursor = rows.len();

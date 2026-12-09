@@ -342,7 +342,7 @@ pub(crate) fn mode_label(mode: &str, lang: Lang) -> &str {
         ("unlock", Lang::En) => "Unlock",
         ("unlock", Lang::Ja) => "キーを段階的に解放",
         ("rhythm", Lang::En) => "Rhythm",
-        ("rhythm", Lang::Ja) => "メトロノーム",
+        ("rhythm", Lang::Ja) => "リズム",
         ("burst", Lang::En) => "Burst",
         ("burst", Lang::Ja) => "短距離を 3 本",
         ("endurance", Lang::En) => "Endurance",

@@ -592,8 +592,8 @@ fn recommendations(
                 Lang::Ja => "反応: 先読みを 1 項目増やします．設定: モード選択で `]` を押し，先読み項目数を増やします．".to_owned(),
             }),
             SkillAxis::Rhythm => Some(match lang {
-                Lang::En => "Rhythm: use rhythm mode. Setting: choose rhythm on mode selection and start with automatic BPM.".to_owned(),
-                Lang::Ja => "リズム: `rhythm` を使います．設定: モード選択で `rhythm` を選び，BPM は自動設定から始めます．".to_owned(),
+                Lang::En => "Rhythm: use rhythm mode. Setting: choose rhythm on mode selection and look at the stalls shown after each word.".to_owned(),
+                Lang::Ja => "リズム: `rhythm` を使います．設定: モード選択で `rhythm` を選び，語ごとに示される詰まりを見ます．".to_owned(),
             }),
             SkillAxis::Japanese => Some(match lang {
                 Lang::En => "Japanese: practice romaji. Setting: choose romaji on mode selection.".to_owned(),

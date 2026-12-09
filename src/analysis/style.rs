@@ -170,11 +170,33 @@ pub fn word_start_from(starts: &[f64], internal: &[f64]) -> Option<WordStartMetr
     word_start_of(&mut starts.to_vec(), &mut internal.to_vec())
 }
 
-/// Word-start and within-word intervals (ms) of one item's correct
-/// characters, in typing order.
-fn item_intervals(keys: &[TimedChar<'_>]) -> (Vec<f64>, Vec<f64>) {
-    let mut starts = Vec::new();
-    let mut internal = Vec::new();
+/// The interval that ends at one correct character of an item.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyInterval {
+    /// No interval: the item's first character, a character after a mistype
+    /// or Backspace (a gap in `seq`), or a whitespace character.
+    None,
+    /// From the space after the previous word to this word's first letter.
+    WordStart(f64),
+    /// From the previous letter of the same word (the within-word IKI).
+    WithinWord(f64),
+}
+
+/// One correct character of an item with the interval that ends at it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntervalKey {
+    pub character: char,
+    /// The character's position in the item's target (`KeystrokeLog::pos`).
+    pub pos: u32,
+    pub interval: KeyInterval,
+}
+
+/// Every correct character of one item with the interval ending at it, in
+/// typing order. This is the one definition of the word-start and
+/// within-word intervals; [`word_intervals_ms`], [`within_word_intervals_ms`]
+/// and [`rhythm_breakdown`] read it.
+fn interval_keys(keys: &[TimedChar<'_>]) -> Vec<IntervalKey> {
+    let mut result = Vec::with_capacity(keys.len());
     // The word-start interval runs from the space to the next word's first
     // letter, so it is one keystroke interval like the within-word IKI it is
     // divided by (the grade scale puts S at a ratio of 1.0).
@@ -189,21 +211,53 @@ fn item_intervals(keys: &[TimedChar<'_>]) -> (Vec<f64>, Vec<f64>) {
             space_after_word = None;
         }
         previous_seq = Some(key.key.seq);
+        let mut interval = KeyInterval::None;
         if key.character.is_whitespace() {
             if last_nonspace.is_some() {
                 space_after_word = Some(*key);
             }
-            continue;
+        } else {
+            if let Some(space) = space_after_word {
+                interval = KeyInterval::WordStart(key.key.t_us.saturating_sub(space.key.t_us) as f64 / 1_000.0);
+            } else if let Some(previous) = last_nonspace {
+                interval = KeyInterval::WithinWord(key.key.t_us.saturating_sub(previous.key.t_us) as f64 / 1_000.0);
+            }
+            last_nonspace = Some(*key);
+            space_after_word = None;
         }
-        if let Some(space) = space_after_word {
-            starts.push(key.key.t_us.saturating_sub(space.key.t_us) as f64 / 1_000.0);
-        } else if let Some(previous) = last_nonspace {
-            internal.push(key.key.t_us.saturating_sub(previous.key.t_us) as f64 / 1_000.0);
+        result.push(IntervalKey {
+            character: key.character,
+            pos: key.key.pos,
+            interval,
+        });
+    }
+    result
+}
+
+/// Word-start and within-word intervals (ms) of one item's correct
+/// characters, in typing order.
+fn item_intervals(keys: &[TimedChar<'_>]) -> (Vec<f64>, Vec<f64>) {
+    let mut starts = Vec::new();
+    let mut internal = Vec::new();
+    for key in interval_keys(keys) {
+        match key.interval {
+            KeyInterval::None => {}
+            KeyInterval::WordStart(ms) => starts.push(ms),
+            KeyInterval::WithinWord(ms) => internal.push(ms),
         }
-        last_nonspace = Some(*key);
-        space_after_word = None;
     }
     (starts, internal)
+}
+
+/// The correct characters of item `item_idx` of `record` with the interval
+/// ending at each, in typing order (the rhythm practice's view of the
+/// within-word intervals, `practice::rhythm`). Empty for a record without
+/// keystroke metrics.
+pub fn item_interval_keys(record: &SessionRecord, item_idx: u32) -> Vec<IntervalKey> {
+    if record.header.metrics_version <= 0 {
+        return Vec::new();
+    }
+    interval_keys(&correct_chars(record, item_idx))
 }
 
 /// Within-word intervals (ms) of one session in typing order: consecutive
@@ -242,17 +296,43 @@ pub fn rhythm_breakdown(records: &[SessionRecord]) -> RhythmBreakdown {
     }
 }
 
+/// [`item_interval_keys`] of every item of `record` in log order, read in
+/// one pass over the keystrokes (a live display calls it on every
+/// keystroke).
+pub fn session_interval_keys(record: &SessionRecord) -> Vec<(u32, Vec<IntervalKey>)> {
+    if record.header.metrics_version <= 0 {
+        return Vec::new();
+    }
+    let mut by_item = BTreeMap::<u32, Vec<TimedChar<'_>>>::new();
+    for key in &record.log.keystrokes {
+        if let Some(timed) = timed_char(key) {
+            by_item.entry(key.item_idx).or_default().push(timed);
+        }
+    }
+    record
+        .log
+        .items
+        .iter()
+        .map(|item| (item.idx, by_item.remove(&item.idx).map(|keys| interval_keys(&keys)).unwrap_or_default()))
+        .collect()
+}
+
+fn timed_char(key: &KeystrokeLog) -> Option<TimedChar<'_>> {
+    if key.kind != KeystrokeKind::Char || !key.correct {
+        return None;
+    }
+    let mut characters = key.expected.as_deref()?.chars();
+    let character = characters.next()?;
+    characters.next().is_none().then_some(TimedChar { key, character })
+}
+
 fn correct_chars(record: &SessionRecord, item_idx: u32) -> Vec<TimedChar<'_>> {
     record
         .log
         .keystrokes
         .iter()
-        .filter(|key| key.item_idx == item_idx && key.kind == KeystrokeKind::Char && key.correct)
-        .filter_map(|key| {
-            let mut characters = key.expected.as_deref()?.chars();
-            let character = characters.next()?;
-            characters.next().is_none().then_some(TimedChar { key, character })
-        })
+        .filter(|key| key.item_idx == item_idx)
+        .filter_map(timed_char)
         .collect()
 }
 

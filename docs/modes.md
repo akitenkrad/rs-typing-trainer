@@ -38,7 +38,7 @@ Every step of [today's training](training.md#steps-are-cells-of-the-table) is on
 | Spelling | Keep to the romaji spelling the analysis suggests (Japanese only) | The first level of `japanese.spelling` (`mode.key_filter = "include"`) |
 | Reaction | Start as soon as the first character appears, then read while typing | The first level of `reaction.quick`; preview is always fixed at one, regardless of the user's setting |
 | Weak transitions | More of your slow or error-prone key transitions (`adaptive`) | Pacer off |
-| Rhythm | One keystroke per actual tick; only the pendulum display is slowed to 1/2, 1/4, etc. The result shows the median drift from the beat (`rhythm`) | Pacer off |
+| Rhythm | Your own pace; after each word its letters are shown with a bar of each interval against your baseline, stalls in yellow and red (`rhythm`; see [Rhythm practice](training.md#rhythm-practice)) | Pacer off |
 | Burst | Three all-out sprints; the fastest is recorded (`burst`) | Pacer off |
 | Endurance | `endurance.minutes` (3–5) without a break; the first and second halves are compared (`endurance`) | Pacer off |
 | Unlock keys | Start with a few keys and add one when you are fast on the newest (`unlock`) | Pacer off |
@@ -59,7 +59,7 @@ A cell's settings apply to that session only, the same way a step of today's tra
 How the new combinations work:
 
 - **Weak transitions × Phrases / Sentence**: phrases or sentences that contain more of the focus transitions of the adaptive plan are drawn more often (weight 1 + 4 × occurrences); when at least 20 of them contain one, the rest are left out. Without enough records the prompts are drawn evenly. **Weak transitions × Combos** keeps only the plan's drills.
-- **Rhythm × Combos / Phrases / Sentence**: the metronome and its measurement are unchanged; only the prompts differ.
+- **Rhythm × Combos / Phrases / Sentence**: the within-word intervals are measured as with words; only the prompts differ. Running text gets stall marks above the line being typed instead of the review row.
 - **Burst × Phrases / Sentence**: a sprint is `burst.words` ÷ 3 phrases (4 by default) or one sentence, about the same distance as the word sprint.
 - **Endurance × Words / Phrases / Passage**: the same halves comparison over words, phrases or passages.
 

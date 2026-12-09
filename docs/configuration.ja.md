@@ -69,8 +69,8 @@
 | `unlock.order` | `frequency` / `rows` | `"frequency"` | キーを解放する順序． |
 | `unlock.target_wpm` | 数値 | `35.0` | 解放条件に使う速度． |
 | `gate.min_accuracy` | 数値 | `0.0` | 正確さの関門．0 で無効． |
-| `rhythm.bpm` | 数値 | `—` | メトロノームの速さ．未設定なら IKI から求める． |
-| `rhythm.bell` | 真偽値 | `false` | 拍で端末ベルを送る． |
+| `rhythm.review` | `every` / `stalls` / `off` | `"every"` | リズムの練習で，直前の語の振り返り行（文章では課題文の上の詰まりの印）を出すとき: 毎語，詰まりのあった語だけ，出さない．[リズム練習](training.ja.md#リズム練習)を参照．以前の版のメトロノームの `rhythm.bpm`・`rhythm.bell` は読み込めますが，何も効きません． |
+| `rhythm.live_stall` | 真偽値 | `false` | 語の途中で最後の打鍵から基準間隔の 1.5 倍が経ったら，カーソルを警告色にする． |
 | `burst.words` | 整数 | `12` | 1 本の語数．10〜15． |
 | `endurance.minutes` | 整数 | `4` | 持久練習の時間．3〜5 分． |
 | `menu.minutes` | 整数 | `15` | 練習メニューの長さ．`10`・`15`・`20`．[練習メニュー](#練習メニュー)を参照． |

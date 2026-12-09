@@ -69,8 +69,8 @@ Every supported key is listed here. “Unset” means that the application deriv
 | `unlock.order` | `frequency` / `rows` | `"frequency"` | Order in which keys unlock. |
 | `unlock.target_wpm` | number | `35.0` | Speed required by the unlock gate. |
 | `gate.min_accuracy` | number | `0.0` | Accuracy gate; zero disables it. |
-| `rhythm.bpm` | number | `—` | Metronome tempo; unset derives it from IKI. |
-| `rhythm.bell` | boolean | `false` | Emit a terminal bell on beats. |
+| `rhythm.review` | `every` / `stalls` / `off` | `"every"` | When the rhythm practice shows the review row of the last word (and the stall marks above running text): after every word, only after a word with a stall, or never. See [Rhythm practice](training.md#rhythm-practice). The metronome's `rhythm.bpm` and `rhythm.bell` of earlier versions are accepted and ignored. |
+| `rhythm.live_stall` | boolean | `false` | Colour the cursor when 1.5 times the baseline interval has passed since the last keystroke inside a word. |
 | `burst.words` | integer | `12` | Words per sprint, from 10 through 15. |
 | `endurance.minutes` | integer | `4` | Endurance duration, from 3 through 5 minutes. |
 | `menu.minutes` | integer | `15` | Practice-menu length: `10`, `15` or `20`; see [Practice menu](#practice-menu). |

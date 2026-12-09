@@ -422,10 +422,10 @@ fn type_prompt(app: &mut App, mut now: Instant, step: Duration) -> Instant {
     now
 }
 
-/// △ rhythm cells: the metronome measures the drift on combos, phrases and
-/// sentences as on words.
+/// △ rhythm cells: the rhythm practice measures the within-word intervals
+/// of combos, phrases and sentences as of words (design 02 §3.6).
 #[test]
-fn rhythm_measures_the_beat_on_the_new_units() {
+fn rhythm_measures_the_intervals_on_the_new_units() {
     for (unit, lang) in [
         (PromptUnit::Ngram, Lang::En),
         (PromptUnit::Phrase, Lang::En),
@@ -435,7 +435,7 @@ fn rhythm_measures_the_beat_on_the_new_units() {
     ] {
         let cell = DrillCell::new(DrillSkill::Rhythm, unit);
         let (mut app, start_at) = start(cell, lang);
-        assert!(app.rhythm_bpm.is_some(), "{unit:?}");
+        assert!(app.rhythm_live.is_some(), "{unit:?}");
         let mut now = start_at;
         for _ in 0..2 {
             now = type_prompt(&mut app, now, Duration::from_millis(150));
@@ -443,9 +443,14 @@ fn rhythm_measures_the_beat_on_the_new_units() {
         let end = start_at + Duration::from_secs(app.config.session.duration_seconds + 1);
         app.on_tick_at(Duration::from_secs(1), end).unwrap();
         assert_eq!(app.screen, Screen::Result, "{unit:?}");
-        let deviation = app.rhythm_deviation_ms.expect("rhythm deviation");
-        assert!(deviation.is_finite(), "{unit:?}");
         let record = app.result_record.as_ref().unwrap();
+        let snapshot = &app.rhythm_live.as_ref().expect("rhythm practice").snapshot;
+        assert!(!snapshot.intervals.is_empty(), "{unit:?}");
+        assert_eq!(
+            snapshot.intervals,
+            rs_typing_trainer::analysis::style::within_word_intervals_ms(record),
+            "{unit:?}"
+        );
         assert_eq!(record.header.mode, "rhythm");
         let params: serde_json::Value = serde_json::from_str(&record.header.mode_params).unwrap();
         assert_eq!(params["unit"], unit.as_str(), "{unit:?}");

@@ -168,7 +168,7 @@ fn render_goal_text_result(
         if crate::ui::live_goal::result_goal(app).is_some_and(|(state, _)| state.goal.kind == crate::practice::menu::live_goal::GoalKind::Reaction) {
             render_reaction_and_insights(frame, app, result, theme, rows[2], lang);
         } else {
-            render_observations(frame, app, theme, rows[2], lang);
+            render_observations(frame, app, theme, rows[2], lang, false);
         }
     }
     frame.render_widget(Paragraph::new(save_line(app, result, theme)), left_inset(rows[3]));
@@ -391,7 +391,7 @@ fn render_compact_image_result(
     );
     frame.render_widget(Paragraph::new(vec![Line::from(speed), Line::from(reaction)]), left_inset(rows[2]));
     render_image_keyboard(frame, app, result, theme, bottom[0], keyboard, lang);
-    render_observations(frame, app, theme, bottom[1], lang);
+    render_observations(frame, app, theme, bottom[1], lang, true);
     frame.render_widget(Paragraph::new(save_line(app, result, theme)), left_inset(rows[4]));
     render_result_hint(frame, app, theme, rows[5], lang);
     true
@@ -556,7 +556,7 @@ fn render_image_result(
     }
 
     render_image_keyboard(frame, app, result, theme, bottom[0], keyboard, lang);
-    render_observations(frame, app, theme, bottom[1], lang);
+    render_observations(frame, app, theme, bottom[1], lang, true);
     frame.render_widget(Paragraph::new(save_line(app, result, theme)), left_inset(rows[4]));
     render_result_hint(frame, app, theme, rows[5], lang);
     true
@@ -689,7 +689,19 @@ fn render_image_keyboard(
     }
 }
 
-fn render_observations(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, lang: Lang) {
+/// The rhythm practice of a `rhythm` session just played without the rhythm
+/// row's goal (whose headline shows it instead).
+fn rhythm_result(app: &App) -> Option<&crate::practice::rhythm::RhythmSnapshot> {
+    if !result_mode_is(app, crate::config::ModeKind::Rhythm) || crate::ui::live_goal::result_goal(app).is_some() {
+        return None;
+    }
+    crate::ui::rhythm::result_snapshot(app)
+}
+
+/// The observations box. With `with_rhythm`, a `rhythm` session's stalled
+/// transitions and time series come first (the image layouts; the text
+/// layout draws them in place of the reaction times).
+fn render_observations(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, lang: Lang, with_rhythm: bool) {
     let title = match lang {
         Lang::En => " This session's observation ",
         Lang::Ja => " 今回の気づき ",
@@ -716,7 +728,12 @@ fn render_observations(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, 
         );
         return;
     }
-    let notices = result_notice_lines(app, theme, lang);
+    let mut notices = result_notice_lines(app, theme, lang);
+    if with_rhythm && let Some(snapshot) = rhythm_result(app) {
+        let area = left_inset(inner);
+        let rows = crate::ui::rhythm::result_lines(snapshot, lang, usize::from(area.width), usize::from(area.height), theme);
+        notices.splice(0..0, rows);
+    }
     if !notices.is_empty() {
         let mut lines = notices;
         let limit = if app.config.display.feedback == "detailed" { 3 } else { 1 };
@@ -845,14 +862,6 @@ fn result_notice_lines(app: &App, theme: &Theme, lang: Lang) -> Vec<Line<'static
             Style::default().fg(theme.correct).add_modifier(Modifier::BOLD),
         )));
     }
-    if result_mode_is(app, crate::config::ModeKind::Rhythm)
-        && let Some(deviation) = app.rhythm_deviation_ms
-    {
-        lines.push(Line::from(match lang {
-            Lang::En => format!("Median beat deviation: {deviation:.1} ms"),
-            Lang::Ja => format!("拍からのずれの中央値: {deviation:.1} ms"),
-        }));
-    }
     if result_mode_is(app, crate::config::ModeKind::Burst) {
         lines.push(Line::from(match lang {
             Lang::En => format!(
@@ -952,6 +961,19 @@ fn render_reaction_and_insights(frame: &mut Frame, app: &App, result: &GameResul
     }
     let maximum = buckets.iter().copied().max().unwrap_or(1).max(1);
     let labels = ["<0.3s", "0.3-0.5s", "0.5-0.8s", ">0.8s"];
+    if let Some(snapshot) = rhythm_result(app) {
+        // Design 02 §3.6.2 4: a `rhythm` session shows its stalls and the
+        // time series of its intervals where the reaction times would be.
+        let columns = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Ratio(3, 5), Constraint::Ratio(2, 5)])
+            .split(area);
+        let inner = left_inset(columns[0]);
+        let lines = crate::ui::rhythm::result_lines(snapshot, lang, usize::from(inner.width), usize::from(inner.height), theme);
+        frame.render_widget(Paragraph::new(lines), inner);
+        render_observations(frame, app, theme, columns[1], lang, false);
+        return;
+    }
     let mut lines = vec![Line::from(Span::styled(
         Msg::ReactionTimeDistribution.text(lang),
         Style::default().fg(theme.muted),
@@ -980,7 +1002,7 @@ fn render_reaction_and_insights(frame: &mut Frame, app: &App, result: &GameResul
         .split(area);
     lines.truncate(usize::from(columns[0].height));
     frame.render_widget(Paragraph::new(lines), left_inset(columns[0]));
-    render_observations(frame, app, theme, columns[1], lang);
+    render_observations(frame, app, theme, columns[1], lang, false);
 }
 
 fn save_line(app: &App, result: &GameResult, theme: &Theme) -> Line<'static> {
@@ -1633,15 +1655,6 @@ fn render_secondary_box(frame: &mut Frame, app: &App, r: &GameResult, theme: &Th
             },
             Style::default().fg(theme.correct).add_modifier(Modifier::BOLD),
         )));
-    }
-    if result_mode_is(app, crate::config::ModeKind::Rhythm)
-        && app.result_origin == ResultOrigin::JustPlayed
-        && let Some(deviation) = app.rhythm_deviation_ms
-    {
-        lines.push(Line::from(match lang {
-            Lang::En => format!("Median beat deviation: {deviation:.1} ms"),
-            Lang::Ja => format!("拍からのずれの中央値: {deviation:.1} ms"),
-        }));
     }
     if result_mode_is(app, crate::config::ModeKind::Burst) && app.result_origin == ResultOrigin::JustPlayed {
         lines.push(Line::from(match lang {

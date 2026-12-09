@@ -97,7 +97,7 @@ pub fn render_with_footer(frame: &mut Frame, app: &App, footer: Option<Line<'sta
 
     let layout = resolve_playing_layout(app, inner);
     let show_focus = app.config.mode.kind == crate::config::ModeKind::Adaptive && !app.adaptive_focus.is_empty();
-    let show_rhythm = app.config.mode.kind == crate::config::ModeKind::Rhythm;
+    let show_rhythm = rhythm_review_shown(app);
     // MYTASK-3633: a menu step with a live goal adds its meter row and puts
     // the goal's note in place of the combo/errors/accuracy row.
     let show_goal = crate::ui::live_goal::playing_goal(app).is_some();
@@ -113,7 +113,7 @@ pub fn render_with_footer(frame: &mut Frame, app: &App, footer: Option<Line<'sta
         constraints.push(Constraint::Length(1));
     }
     if show_rhythm {
-        constraints.push(Constraint::Length(1));
+        constraints.push(Constraint::Length(RHYTHM_REVIEW_ROWS));
     }
     // Order chosen by the user: keyboard on top, then the item timer, the
     // metrics, a gap when space permits, and the prompt in the lower area.
@@ -142,7 +142,7 @@ pub fn render_with_footer(frame: &mut Frame, app: &App, footer: Option<Line<'sta
         index += 1;
     }
     if show_rhythm {
-        render_rhythm(frame, app, &theme, chunks[index]);
+        render_rhythm_review(frame, app, &theme, chunks[index]);
         index += 1;
     }
     if let Some(keyboard_style) = layout.keyboard_style {
@@ -217,9 +217,9 @@ fn render_source(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, y: u16
 
 pub fn resolve_playing_layout(app: &App, inner: Rect) -> PlayingLayout {
     let show_focus = app.config.mode.kind == crate::config::ModeKind::Adaptive && !app.adaptive_focus.is_empty();
-    let show_rhythm = app.config.mode.kind == crate::config::ModeKind::Rhythm;
+    let show_rhythm = rhythm_review_shown(app);
     let show_goal = crate::ui::live_goal::playing_goal(app).is_some();
-    let base_rows = 3 + u16::from(show_focus) + u16::from(show_rhythm) + u16::from(show_goal);
+    let base_rows = 3 + u16::from(show_focus) + u16::from(show_rhythm) * RHYTHM_REVIEW_ROWS + u16::from(show_goal);
     let keyboard_requested = (app.active_bench_id.is_some() && app.active_bench_v3_part().is_none()) || app.config.keyboard.show != "hidden";
     let requested_style = KeyboardStyle::parse(&app.config.keyboard.style);
     let unlock_rows = u16::from(app.config.mode.kind == crate::config::ModeKind::Unlock) * 2;
@@ -350,60 +350,154 @@ fn display_now(game: &crate::app::GameState) -> Instant {
     game.started_at.checked_add(game.elapsed).unwrap_or(game.started_at)
 }
 
-fn render_rhythm(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
-    let Some(game) = app.game.as_ref() else { return };
-    let bpm = app.rhythm_bpm.unwrap_or(180.0);
-    let divisor = crate::practice::rhythm::display_divisor(bpm);
-    let shown_bpm = bpm / f64::from(divisor);
-    let (label, full_description) = match app.config.general.lang {
-        crate::i18n::Lang::En if divisor == 1 => ("Beat ", format!("{bpm:.0} BPM")),
-        crate::i18n::Lang::En => ("Beat ", format!("shown {shown_bpm:.0} BPM (actual {bpm:.0} BPM ÷{divisor})")),
-        crate::i18n::Lang::Ja if divisor == 1 => ("拍 ", format!("{bpm:.0} BPM")),
-        crate::i18n::Lang::Ja => ("拍 ", format!("表示 {shown_bpm:.0} BPM（実 {bpm:.0} BPM の 1/{divisor}）")),
-    };
-    let short_description = if divisor == 1 {
-        full_description.clone()
-    } else {
-        format!("{shown_bpm:.0}/{bpm:.0} BPM")
-    };
+/// Rows of the review row of the last word (design 02 §3.6.2 1): the
+/// letters and the bars under the gaps between them.
+pub const RHYTHM_REVIEW_ROWS: u16 = 2;
 
-    const MIN_TRACK_WIDTH: usize = 9;
-    const MAX_TRACK_WIDTH: usize = 41;
-    let available_width = usize::from(area.width);
-    let fixed_width = label.width() + 2;
-    let description = [full_description, short_description]
-        .into_iter()
-        .find(|candidate| available_width.saturating_sub(fixed_width + 2 + candidate.width()) >= MIN_TRACK_WIDTH)
+/// Whether the playing screen shows the review row of the last word: the
+/// rhythm practice of a word prompt (a `rhythm` session or the rhythm row's
+/// goal) with `rhythm.review` not `off`. Running text gets the stall marks
+/// above the prompt instead.
+pub fn rhythm_review_shown(app: &App) -> bool {
+    app.rhythm_live.is_some()
+        && app.active_bench_id.is_none()
+        && app.config.rhythm.review != crate::config::RhythmReview::Off
+        && app.game.is_some()
+        && !crate::ui::prompt::is_running_text(app)
+}
+
+/// The colour of a stall level (the bars, the marks and the time series).
+pub(crate) fn stall_color(level: crate::practice::rhythm::StallLevel, theme: &Theme) -> Color {
+    match level {
+        crate::practice::rhythm::StallLevel::Even => theme.fg,
+        crate::practice::rhythm::StallLevel::Slow => theme.warning,
+        crate::practice::rhythm::StallLevel::Stall => theme.mistype,
+    }
+}
+
+/// The longest interval of a word as the review row notes it:
+/// `r→e 410 ms（×2.3）`.
+pub(crate) fn stall_note(from: char, to: char, ms: f64, baseline: Option<f64>, lang: crate::i18n::Lang) -> String {
+    match (baseline.filter(|baseline| *baseline > 0.0), lang) {
+        (Some(baseline), crate::i18n::Lang::Ja) => format!("{from}→{to} {ms:.0} ms（×{:.1}）", ms / baseline),
+        (Some(baseline), crate::i18n::Lang::En) => format!("{from}→{to} {ms:.0} ms (×{:.1})", ms / baseline),
+        (None, _) => format!("{from}→{to} {ms:.0} ms"),
+    }
+}
+
+/// The two rows of the review row: the letters of the word typed last (the
+/// romaji of a Japanese word, after its kana) with the longest interval
+/// noted on the right, and under each gap between letters a bar of its
+/// interval against the baseline (design 02 §3.6.2 1).
+pub fn rhythm_review_lines(app: &App, theme: &Theme, width: usize) -> [Line<'static>; 2] {
+    use crate::i18n::Lang;
+    use crate::practice::rhythm::{SESSION_BASELINE_MIN_INTERVALS, StallLevel, classify, review_layout};
+
+    let lang = app.config.general.lang;
+    let muted = Style::default().fg(theme.muted);
+    let (Some(rhythm), Some(game)) = (app.rhythm_live.as_ref(), app.game.as_ref()) else {
+        return [Line::default(), Line::default()];
+    };
+    let snapshot = &rhythm.snapshot;
+    let baseline = snapshot.baseline_ms();
+    let Some(word) = snapshot.review_word() else {
+        let text = match lang {
+            Lang::En => "The intervals of each word appear here after you type it",
+            Lang::Ja => "語を打ち終えると，ここに文字の間隔が出ます",
+        };
+        return [Line::from(Span::styled(truncate_to_width(text, width), muted)), Line::default()];
+    };
+    if app.config.rhythm.review == crate::config::RhythmReview::Stalls
+        && baseline.is_none_or(|baseline| word.worst_level(baseline) < StallLevel::Slow)
+    {
+        return [Line::default(), Line::default()];
+    }
+    let label = game
+        .session
+        .log()
+        .items
+        .iter()
+        .find(|item| item.idx == word.item_idx)
+        .and_then(|item| item.reading.clone())
         .unwrap_or_default();
-    let description_gap = if description.is_empty() { 0 } else { 2 };
-    let track_room = available_width.saturating_sub(fixed_width + description_gap + description.width());
-    let track_width = track_room.clamp(1, MAX_TRACK_WIDTH);
-
-    let mut track = vec!['·'; track_width];
-    let last_track_cell = track_width.saturating_sub(1);
-    if divisor > 1 {
-        for beat in 1..divisor {
-            let index = (f64::from(beat) * last_track_cell as f64 / f64::from(divisor)).round() as usize;
-            track[index] = '╎';
+    let longest = word.longest_gap().and_then(|gap| word.gaps[gap].map(|ms| (gap, ms)));
+    let (note, note_level) = match longest {
+        Some((gap, ms)) => (
+            stall_note(word.chars[gap], word.chars[gap + 1], ms, baseline, lang),
+            baseline.map_or(StallLevel::Even, |baseline| classify(ms, baseline)),
+        ),
+        None => (String::new(), StallLevel::Even),
+    };
+    let note = if baseline.is_none() {
+        let have = snapshot.intervals.len().min(SESSION_BASELINE_MIN_INTERVALS);
+        match lang {
+            Lang::En => format!("measuring your baseline {have}/{SESSION_BASELINE_MIN_INTERVALS}"),
+            Lang::Ja => format!("基準を測定中 {have}/{SESSION_BASELINE_MIN_INTERVALS}"),
         }
+    } else {
+        note
+    };
+    let label_width = label.width();
+    let note_width = note.width();
+    let layout = review_layout(word, baseline, label_width, note_width, width);
+    let total = layout.width(label_width, note_width);
+    let offset = width.saturating_sub(total) / 2;
+    let letters_start = offset + if layout.show_label { label_width + 2 } else { 0 };
+    let mut top = vec![Span::raw(" ".repeat(offset))];
+    if layout.show_label {
+        top.push(Span::styled(format!("{label}  "), muted));
     }
-    let ball_index = (crate::practice::rhythm::pendulum_position(bpm, divisor, game.elapsed) * last_track_cell as f64).round() as usize;
-    let before_ball = track[..ball_index].iter().collect::<String>();
-    let after_ball = track[ball_index + 1..].iter().collect::<String>();
-    let track_style = Style::default().fg(theme.muted);
-    let mut spans = vec![
-        Span::styled(label, Style::default().fg(theme.fg)),
-        Span::styled("┃", track_style),
-        Span::styled(before_ball, track_style),
-        Span::styled("●", Style::default().fg(theme.warning).add_modifier(Modifier::BOLD)),
-        Span::styled(after_ball, track_style),
-        Span::styled("┃", track_style),
-    ];
-    if !description.is_empty() {
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(description, Style::default().fg(theme.muted)));
+    top.push(Span::styled(
+        layout.letters.clone(),
+        Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+    ));
+    if layout.show_note {
+        let style = if note_level >= StallLevel::Slow && baseline.is_some() {
+            Style::default().fg(stall_color(note_level, theme)).add_modifier(Modifier::BOLD)
+        } else {
+            muted
+        };
+        top.push(Span::raw("  "));
+        top.push(Span::styled(note, style));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)).alignment(Alignment::Center), area);
+    let mut bottom = vec![Span::raw(" ".repeat(letters_start))];
+    let mut column = 0;
+    for (bar_column, bar, level) in &layout.bars {
+        bottom.push(Span::raw(" ".repeat(bar_column.saturating_sub(column))));
+        bottom.push(Span::styled(bar.to_string(), Style::default().fg(stall_color(*level, theme))));
+        column = bar_column + 1;
+    }
+    [Line::from(top), Line::from(bottom)]
+}
+
+fn render_rhythm_review(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
+    let lines = rhythm_review_lines(app, theme, usize::from(area.width.saturating_sub(2)));
+    let inner = Rect::new(area.x.saturating_add(1), area.y, area.width.saturating_sub(2), area.height);
+    frame.render_widget(Paragraph::new(lines.to_vec()), inner);
+}
+
+/// Whether the cursor shows a live stall (`rhythm.live_stall`, design 02
+/// §3.6.2 5): inside a word of the rhythm practice, the time since the last
+/// keystroke has reached 1.5 times the baseline.
+pub(crate) fn live_stall_active(app: &App) -> bool {
+    if !app.config.rhythm.live_stall || app.active_bench_id.is_some() {
+        return false;
+    }
+    let (Some(rhythm), Some(game)) = (app.rhythm_live.as_ref(), app.game.as_ref()) else {
+        return false;
+    };
+    let log = game.session.log();
+    let (Some(item), Some(last)) = (log.items.last(), log.keystrokes.last()) else {
+        return false;
+    };
+    let target = game.current_prompt.target.chars().collect::<Vec<_>>();
+    let index = game.typed_index;
+    let inside_word = last.item_idx == item.idx
+        && index > 0
+        && target.get(index).is_some_and(|character| !character.is_whitespace())
+        && target.get(index - 1).is_some_and(|character| !character.is_whitespace());
+    let since_ms = game.elapsed.as_secs_f64() * 1_000.0 - last.t_us as f64 / 1_000.0;
+    crate::practice::rhythm::live_stall(rhythm.snapshot.baseline_ms(), since_ms, inside_word)
 }
 
 fn render_adaptive_focus(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, keyboard_visible: bool) {
@@ -647,6 +741,38 @@ fn render_top_bar(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         ));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// What the marker row above the prompt shows: the pacer, the ghost and the
+/// stall marks of the rhythm practice in running text (design 02 §3.6.2 2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PromptMarkers {
+    pub pacer: Option<usize>,
+    pub ghost: Option<usize>,
+    /// The position of each character typed after a stall, with its level.
+    pub stalls: Vec<(usize, crate::practice::rhythm::StallLevel)>,
+}
+
+/// The marker row of the prompt, or `None` when it has nothing to show. The
+/// row is kept for the whole rhythm practice in running text, so the prompt
+/// does not move when the first stall is marked.
+pub(crate) fn prompt_markers(app: &App) -> Option<PromptMarkers> {
+    let (pacer, ghost) = progress_positions(app).unwrap_or((None, None));
+    let stall_row = app.active_bench_id.is_none()
+        && app.config.rhythm.review != crate::config::RhythmReview::Off
+        && app.rhythm_live.is_some()
+        && crate::ui::prompt::is_running_text(app);
+    let stalls = match (stall_row, app.rhythm_live.as_ref(), app.game.as_ref()) {
+        (true, Some(rhythm), Some(game)) => game
+            .session
+            .log()
+            .items
+            .last()
+            .map(|item| rhythm.snapshot.stall_marks(item.idx))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    (pacer.is_some() || ghost.is_some() || stall_row).then_some(PromptMarkers { pacer, ghost, stalls })
 }
 
 pub(crate) fn progress_positions(app: &App) -> Option<(Option<usize>, Option<usize>)> {
