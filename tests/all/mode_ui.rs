@@ -1039,7 +1039,10 @@ fn every_mode_orders_keyboard_timer_metrics_prompt_and_footer() {
             // label row ("表記:") for Japanese prompts, otherwise the first
             // large glyph itself (whose top block rows may be blank).
             let game = app.game.as_ref().unwrap();
-            let prompt_row = metrics_row + 1 + layout.prompt_gap_rows;
+            // The rhythm review row sits between the metrics and the prompt.
+            let review_rows =
+                u16::from(rs_typing_trainer::ui::playing::rhythm_review_shown(&app)) * rs_typing_trainer::ui::playing::RHYTHM_REVIEW_ROWS;
+            let prompt_row = metrics_row + 1 + review_rows + layout.prompt_gap_rows;
             if let (None, Some(size)) = (game.current_prompt.reading.as_ref(), layout.bigtext) {
                 let first = game.current_prompt.target.chars().next().unwrap();
                 let raster = raster_of(size, first);

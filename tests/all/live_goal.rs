@@ -341,7 +341,14 @@ fn metronome_in_rhythm_mode_shows_the_review_row_and_the_meter() {
     // The review row of the last word: a transition with its interval.
     let review = rows.iter().position(|row| row.contains('→') && row.contains("ms")).expect("review row");
     let meter = rows.iter().position(|row| row.contains("CV")).unwrap();
-    assert!(review < meter, "the review row sits where the pendulum was:\n{}", rows.join("\n"));
+    // Below the keyboard and the goal rows, right above the prompt: the eyes
+    // stay on the word while typing (2026-12-10).
+    assert!(review > meter, "the review row sits below the meter:\n{}", rows.join("\n"));
+    let keyboard = rows
+        .iter()
+        .position(|row| ['a', 's', 'd', 'f'].iter().all(|key| row.contains(*key)))
+        .expect("keyboard");
+    assert!(review > keyboard, "the review row sits below the keyboard:\n{}", rows.join("\n"));
 }
 
 #[test]

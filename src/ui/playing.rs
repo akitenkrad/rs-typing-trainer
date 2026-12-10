@@ -112,9 +112,6 @@ pub fn render_with_footer(frame: &mut Frame, app: &App, footer: Option<Line<'sta
     if show_focus {
         constraints.push(Constraint::Length(1));
     }
-    if show_rhythm {
-        constraints.push(Constraint::Length(RHYTHM_REVIEW_ROWS));
-    }
     // Order chosen by the user: keyboard on top, then the item timer, the
     // metrics, a gap when space permits, and the prompt in the lower area.
     // The prompt takes every remaining row, so its content stays top-aligned
@@ -129,6 +126,12 @@ pub fn render_with_footer(frame: &mut Frame, app: &App, footer: Option<Line<'sta
         constraints.push(Constraint::Length(1)); // live goal meter
     }
     constraints.push(Constraint::Length(1)); // combo, errors, accuracy (or the goal's note)
+    // The rhythm review row sits right above the prompt, below the keyboard:
+    // while typing the eyes stay on the word, and the top of the screen is
+    // out of view (user request, 2026-12-10).
+    if show_rhythm {
+        constraints.push(Constraint::Length(RHYTHM_REVIEW_ROWS));
+    }
     constraints.push(Constraint::Length(layout.prompt_gap_rows));
     constraints.push(Constraint::Min(layout.prompt_rows + u16::from(layout.show_source)));
     constraints.push(Constraint::Length(1)); // footer
@@ -139,10 +142,6 @@ pub fn render_with_footer(frame: &mut Frame, app: &App, footer: Option<Line<'sta
     index += 1;
     if show_focus {
         render_adaptive_focus(frame, app, &theme, chunks[index], layout.keyboard_style.is_some());
-        index += 1;
-    }
-    if show_rhythm {
-        render_rhythm_review(frame, app, &theme, chunks[index]);
         index += 1;
     }
     if let Some(keyboard_style) = layout.keyboard_style {
@@ -161,6 +160,10 @@ pub fn render_with_footer(frame: &mut Frame, app: &App, footer: Option<Line<'sta
         render_sub_stats(frame, game, &theme, chunks[index], lang);
     }
     index += 1;
+    if show_rhythm {
+        render_rhythm_review(frame, app, &theme, chunks[index]);
+        index += 1;
+    }
     index += 1; // optional gap between metrics and prompt
     let prompt_area = chunks[index];
     if layout.show_source {

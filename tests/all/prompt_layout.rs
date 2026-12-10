@@ -459,7 +459,10 @@ fn every_mode_in_both_styles_keeps_the_order_and_stays_inside_the_frame() {
                 }
                 // Large glyphs may have blank top rows; their block starts
                 // after the optional metrics gap.
-                let prompt_start = metrics + 1 + layout.prompt_gap_rows;
+                // The rhythm review row sits between the metrics and the prompt.
+                let review_rows =
+                    u16::from(rs_typing_trainer::ui::playing::rhythm_review_shown(&app)) * rs_typing_trainer::ui::playing::RHYTHM_REVIEW_ROWS;
+                let prompt_start = metrics + 1 + review_rows + layout.prompt_gap_rows;
                 let first_rows = if layout.bigtext.is_some() {
                     prompt_start..prompt_start + 3
                 } else {
