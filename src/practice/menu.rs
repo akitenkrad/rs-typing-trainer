@@ -24,6 +24,10 @@ pub const MIN_MENU_KEYSTROKES: u64 = 2_000;
 pub const ACCURACY_PRIORITY_PERCENT: f64 = 94.5;
 /// Design §4.2: offer a benchmark after this many days.
 pub const BENCH_REMINDER_DAYS: i64 = 7;
+/// Number of recent practice days considered when detecting repeated components.
+const REPEAT_WINDOW_PRACTICE_DAYS: usize = 3;
+/// Number of days in the repeat window that make a component repeated.
+const REPEAT_THRESHOLD_DAYS: usize = 2;
 /// §4.2 (MYTASK-3626): no menu step runs longer than this.
 pub const MAX_STEP_MINUTES: u8 = 5;
 /// §4.2 (MYTASK-3626): a step that types long text (`sentence`,
@@ -1518,7 +1522,10 @@ pub fn build_menu_for_languages(
         if plans.len() == 1 {
             plan.candidates.get(1)
         } else {
-            plan.candidates.first()
+            plan.candidates
+                .iter()
+                .find(|candidate| a_candidate.is_none_or(|a| candidate.prescription_id != a.prescription_id))
+                .or_else(|| plan.candidates.first())
         }
     });
 
@@ -1655,11 +1662,7 @@ fn build_language_plan<'a>(catalog: &MenuCatalog, source: &'a MenuLanguageInput,
         .cloned()
         .collect::<Vec<_>>();
     let repeated = repeated_components(catalog, input.as_of, &language_history);
-    for component in MenuComponent::from_grade_components() {
-        if repeated.contains(&component) {
-            demote_once(&mut candidates, component);
-        }
-    }
+    move_repeated_components_to_end(&mut candidates, &repeated);
 
     let mut selected = Vec::<CandidateChoice>::new();
     if let Some(id) = forced_accuracy_id
@@ -2325,28 +2328,47 @@ fn component_in_maintenance(catalog: &MenuCatalog, component: MenuComponent, sta
 
 fn repeated_components(catalog: &MenuCatalog, as_of: NaiveDate, history: &[PastMenu]) -> BTreeSet<MenuComponent> {
     let mut by_day = BTreeMap::<NaiveDate, BTreeSet<MenuComponent>>::new();
-    for past in history {
-        let components = past
-            .primary_prescription_ids
-            .iter()
-            .filter_map(|id| catalog.prescription(id).map(|row| row.component))
-            .collect();
-        by_day.insert(past.date, components);
+    for past in history.iter().filter(|past| past.date < as_of) {
+        let components = by_day.entry(past.date).or_default();
+        components.extend(
+            past.primary_prescription_ids
+                .iter()
+                .filter_map(|id| catalog.prescription(id).map(|row| row.component)),
+        );
     }
-    let yesterday = as_of.pred_opt();
-    let two_days_ago = as_of.checked_sub_signed(chrono::Duration::days(2));
-    match (yesterday.and_then(|day| by_day.get(&day)), two_days_ago.and_then(|day| by_day.get(&day))) {
-        (Some(left), Some(right)) => left.intersection(right).copied().collect(),
-        _ => BTreeSet::new(),
+    let recent_days = by_day
+        .into_iter()
+        .rev()
+        .take(REPEAT_WINDOW_PRACTICE_DAYS)
+        .map(|(_, components)| components)
+        .collect::<Vec<_>>();
+    if recent_days.len() < REPEAT_THRESHOLD_DAYS {
+        return BTreeSet::new();
     }
+    let mut counts = BTreeMap::<MenuComponent, usize>::new();
+    for components in recent_days {
+        for component in components {
+            *counts.entry(component).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter_map(|(component, count)| (count >= REPEAT_THRESHOLD_DAYS).then_some(component))
+        .collect()
 }
 
-fn demote_once(candidates: &mut [MenuComponent], component: MenuComponent) {
-    if let Some(index) = candidates.iter().position(|candidate| *candidate == component)
-        && index + 1 < candidates.len()
-    {
-        candidates.swap(index, index + 1);
-    }
+fn move_repeated_components_to_end(candidates: &mut Vec<MenuComponent>, repeated: &BTreeSet<MenuComponent>) {
+    let grade_components = MenuComponent::from_grade_components().into_iter().collect::<BTreeSet<_>>();
+    let mut demoted = Vec::new();
+    candidates.retain(|component| {
+        if grade_components.contains(component) && repeated.contains(component) {
+            demoted.push(*component);
+            false
+        } else {
+            true
+        }
+    });
+    candidates.extend(demoted);
 }
 
 pub fn build_from_storage(

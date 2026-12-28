@@ -86,6 +86,15 @@ fn primary_id(menu: &rs_typing_trainer::practice::menu::DailyMenu, role: MenuRol
     &menu.steps.iter().find(|step| step.role == role).unwrap().prescription_id
 }
 
+fn past_menu(date: NaiveDate, language: &str, primary_prescription_ids: &[&str]) -> PastMenu {
+    PastMenu {
+        date,
+        language: Some(language.to_owned()),
+        check_language: Some(language.to_owned()),
+        primary_prescription_ids: primary_prescription_ids.iter().map(|id| (*id).to_owned()).collect(),
+    }
+}
+
 #[test]
 fn insufficient_data_builds_introductory_menu() {
     let catalog = bundled_catalog().unwrap();
@@ -125,27 +134,76 @@ fn preview_is_selected_when_it_has_the_largest_overall_gain() {
 }
 
 #[test]
-fn a_component_used_as_primary_on_both_recent_days_drops_one_place() {
+fn a_component_repeated_on_two_recent_practice_days_is_not_selected() {
     let case = input(97.0, Component::Preview);
     let history = [
-        PastMenu {
-            date: case.as_of.pred_opt().unwrap(),
-            language: Some("en".to_owned()),
-            check_language: Some("en".to_owned()),
-            primary_prescription_ids: vec!["preview.wide".to_owned()],
-        },
-        PastMenu {
-            date: case.as_of - chrono::Duration::days(2),
-            language: Some("en".to_owned()),
-            check_language: Some("ja".to_owned()),
-            primary_prescription_ids: vec!["preview.wide".to_owned()],
-        },
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["preview.wide"]),
+        past_menu(case.as_of - chrono::Duration::days(2), "en", &["preview.wide"]),
     ];
 
     let menu = build_menu(bundled_catalog().unwrap(), &case, &MenuConfig::default(), &history, &BTreeMap::new()).unwrap();
 
     assert_ne!(primary_id(&menu, MenuRole::PrimaryA), "preview.wide");
-    assert_eq!(primary_id(&menu, MenuRole::PrimaryB), "preview.wide");
+    assert_ne!(primary_id(&menu, MenuRole::PrimaryB), "preview.wide");
+}
+
+#[test]
+fn repeated_component_is_demoted_across_a_day_without_practice() {
+    let case = input(97.0, Component::Preview);
+    let history = [
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["preview.wide"]),
+        past_menu(case.as_of - chrono::Duration::days(3), "en", &["preview.wide"]),
+    ];
+
+    let menu = build_menu(bundled_catalog().unwrap(), &case, &MenuConfig::default(), &history, &BTreeMap::new()).unwrap();
+
+    assert_ne!(primary_id(&menu, MenuRole::PrimaryA), "preview.wide");
+    assert_ne!(primary_id(&menu, MenuRole::PrimaryB), "preview.wide");
+}
+
+#[test]
+fn repeat_demotion_counts_two_of_the_three_most_recent_practice_days() {
+    let case = input(97.0, Component::Preview);
+    let build = |history: &[PastMenu]| build_menu(bundled_catalog().unwrap(), &case, &MenuConfig::default(), history, &BTreeMap::new()).unwrap();
+    let once = [
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["preview.wide"]),
+        past_menu(case.as_of - chrono::Duration::days(2), "en", &["speed.pacer"]),
+    ];
+    let twice = [
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["preview.wide"]),
+        past_menu(case.as_of - chrono::Duration::days(2), "en", &["speed.pacer"]),
+        past_menu(case.as_of - chrono::Duration::days(3), "en", &["preview.wide"]),
+    ];
+    let outside_window = [
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["preview.wide"]),
+        past_menu(case.as_of - chrono::Duration::days(2), "en", &["speed.pacer"]),
+        past_menu(case.as_of - chrono::Duration::days(3), "en", &["rhythm.metronome"]),
+        past_menu(case.as_of - chrono::Duration::days(4), "en", &["preview.wide"]),
+    ];
+    let duplicate_same_day = [
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["preview.wide"]),
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["preview.wide"]),
+    ];
+
+    assert_eq!(primary_id(&build(&once), MenuRole::PrimaryA), "preview.wide");
+    let twice = build(&twice);
+    assert_ne!(primary_id(&twice, MenuRole::PrimaryA), "preview.wide");
+    assert_ne!(primary_id(&twice, MenuRole::PrimaryB), "preview.wide");
+    assert_eq!(primary_id(&build(&outside_window), MenuRole::PrimaryA), "preview.wide");
+    assert_eq!(primary_id(&build(&duplicate_same_day), MenuRole::PrimaryA), "preview.wide");
+}
+
+#[test]
+fn repeated_accuracy_stays_forced_when_accuracy_is_low() {
+    let case = input(94.0, Component::Preview);
+    let history = [
+        past_menu(case.as_of - chrono::Duration::days(1), "en", &["accuracy.gate"]),
+        past_menu(case.as_of - chrono::Duration::days(3), "en", &["accuracy.gate"]),
+    ];
+
+    let menu = build_menu(bundled_catalog().unwrap(), &case, &MenuConfig::default(), &history, &BTreeMap::new()).unwrap();
+
+    assert_eq!(primary_id(&menu, MenuRole::PrimaryA), "accuracy.gate");
 }
 
 /// MYTASK-3620 (design §3.1, §4.1 5, 2026-11-18): a prescription in
@@ -472,6 +530,78 @@ fn two_languages_choose_largest_overall_gain_for_a_and_other_language_for_b() {
     let b = menu.steps.iter().find(|step| step.role == MenuRole::PrimaryB).unwrap();
     assert_eq!((a.language, a.prescription_id.as_str()), (Lang::En, "speed.pacer"));
     assert_eq!((b.language, b.prescription_id.as_str()), (Lang::Ja, "preview.wide"));
+}
+
+#[test]
+fn two_language_menu_uses_the_other_languages_next_candidate_when_first_matches_a() {
+    let mut english = language_input("en", 97.0, Component::Preview);
+    english
+        .input
+        .grade
+        .as_mut()
+        .unwrap()
+        .components
+        .iter_mut()
+        .find(|row| row.component == Component::Preview)
+        .unwrap()
+        .score = 0.0;
+    let mut japanese = language_input("ja", 97.0, Component::Preview);
+    japanese
+        .input
+        .grade
+        .as_mut()
+        .unwrap()
+        .components
+        .iter_mut()
+        .find(|row| row.component == Component::Preview)
+        .unwrap()
+        .score = 2.0;
+    let japanese_alone = build_menu(bundled_catalog().unwrap(), &japanese.input, &MenuConfig::default(), &[], &japanese.states).unwrap();
+    let expected_b = primary_id(&japanese_alone, MenuRole::PrimaryB).to_owned();
+
+    let menu = build_menu_for_languages(bundled_catalog().unwrap(), &[english, japanese], Lang::En, &MenuConfig::default(), &[]).unwrap();
+    let a = menu.steps.iter().find(|step| step.role == MenuRole::PrimaryA).unwrap();
+    let b = menu.steps.iter().find(|step| step.role == MenuRole::PrimaryB).unwrap();
+
+    assert_eq!((a.language, a.prescription_id.as_str()), (Lang::En, "preview.wide"));
+    assert_eq!(b.language, Lang::Ja);
+    assert_eq!(b.prescription_id, expected_b);
+    assert_ne!(b.prescription_id, a.prescription_id);
+}
+
+#[test]
+fn two_language_menu_reuses_a_prescription_when_b_has_no_other_candidate() {
+    let mut english = language_input("en", 97.0, Component::Preview);
+    english
+        .input
+        .grade
+        .as_mut()
+        .unwrap()
+        .components
+        .iter_mut()
+        .find(|row| row.component == Component::Preview)
+        .unwrap()
+        .score = 0.0;
+    let mut japanese = language_input("ja", 97.0, Component::Preview);
+    japanese
+        .input
+        .grade
+        .as_mut()
+        .unwrap()
+        .components
+        .iter_mut()
+        .find(|row| row.component == Component::Preview)
+        .unwrap()
+        .score = 2.0;
+    japanese.states = all_in_maintenance_except(&["preview.wide"]);
+
+    let menu = build_menu_for_languages(bundled_catalog().unwrap(), &[english, japanese], Lang::En, &MenuConfig::default(), &[]).unwrap();
+    let a = menu.steps.iter().find(|step| step.role == MenuRole::PrimaryA).unwrap();
+    let b = menu.steps.iter().find(|step| step.role == MenuRole::PrimaryB).unwrap();
+
+    assert_eq!(a.prescription_id, "preview.wide");
+    assert_eq!(b.language, Lang::Ja);
+    assert_eq!(b.prescription_id, a.prescription_id);
 }
 
 #[test]

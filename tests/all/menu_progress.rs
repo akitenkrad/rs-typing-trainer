@@ -989,6 +989,26 @@ fn seed_practice(store: &Store, today: NaiveDate, languages: &[&str]) {
     }
 }
 
+fn seed_complete_english_grade(store: &Store, today: NaiveDate) {
+    seed_practice(store, today, &["en"]);
+    for form in 1..=3 {
+        let mut record = session(today - chrono::Duration::days(form), 18, "en", 50.0, 500);
+        record.header.mode = "bench".into();
+        record.header.bench_id = Some(format!("bench-v1/A/{form:02}"));
+        record.header.accuracy = 0.96;
+        let mut time_us = 100_000;
+        for (index, key) in record.log.keystrokes.iter_mut().enumerate() {
+            if index > 0 {
+                time_us += if index.is_multiple_of(2) { 50_000 } else { 400_000 };
+            }
+            key.t_us = time_us;
+        }
+        record.log.duration_us = time_us;
+        record.log.items[0].done_us = Some(time_us);
+        saved(&store.path, record);
+    }
+}
+
 #[test]
 fn complete_v3_grade_selects_the_practice_menus_primary_prescription() {
     let today = day(10);
@@ -1083,10 +1103,10 @@ fn step_of(menu: &DailyMenu, role: MenuRole) -> &MenuStep {
 }
 
 #[test]
-fn primary_used_on_the_two_previous_days_drops_one_place_from_stored_runs() {
+fn primary_repeated_on_two_practice_days_moves_past_b_from_stored_runs() {
     let today = day(10);
     let fresh = Store::new();
-    seed_practice(&fresh, today, &["en"]);
+    seed_complete_english_grade(&fresh, today);
     let baseline = build_from_storage(&fresh.path, fresh.directory.path(), &fresh.config, Lang::En, today).unwrap();
     assert!(!baseline.introductory);
     let first = step_of(&baseline, MenuRole::PrimaryA).prescription_id.clone();
@@ -1095,24 +1115,25 @@ fn primary_used_on_the_two_previous_days_drops_one_place_from_stored_runs() {
 
     // Only yesterday: no demotion.
     let one_day = Store::new();
-    seed_practice(&one_day, today, &["en"]);
+    seed_complete_english_grade(&one_day, today);
     store_past_run(&one_day, &baseline, today - chrono::Duration::days(1), "en", |_| {});
     let menu = build_from_storage(&one_day.path, one_day.directory.path(), &one_day.config, Lang::En, today).unwrap();
     assert_eq!(step_of(&menu, MenuRole::PrimaryA).prescription_id, first);
 
-    // Yesterday and the day before: the component drops one place.
+    // Yesterday and the day before: the component moves behind every other
+    // grade component, so it is selected as neither A nor B.
     let two_days = Store::new();
-    seed_practice(&two_days, today, &["en"]);
+    seed_complete_english_grade(&two_days, today);
     for offset in [1, 2] {
-        // Only the A component repeats (if B repeated too, both would drop
-        // one place and cancel out).
+        // Only the A component repeats.
         store_past_run(&two_days, &baseline, today - chrono::Duration::days(offset), "en", |past| {
             past.steps.retain(|step| step.role != MenuRole::PrimaryB);
         });
     }
     let menu = build_from_storage(&two_days.path, two_days.directory.path(), &two_days.config, Lang::En, today).unwrap();
+    assert_ne!(step_of(&menu, MenuRole::PrimaryA).prescription_id, first);
+    assert_ne!(step_of(&menu, MenuRole::PrimaryB).prescription_id, first);
     assert_eq!(step_of(&menu, MenuRole::PrimaryA).prescription_id, second);
-    assert_eq!(step_of(&menu, MenuRole::PrimaryB).prescription_id, first);
 }
 
 #[test]
