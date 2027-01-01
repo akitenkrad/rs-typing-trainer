@@ -120,6 +120,7 @@ The judge retains every spelling that still matches the typed prefix. The displa
 | Small kana | `la/xa`, `li/xi`, `lu/xu`, `le/xe`, `lo/xo`, `lya/xya`, `lyu/xyu`, `lyo/xyo`, `lwa/xwa` |
 | てぃ / でぃ | `thi texi teli` / `dhi dexi deli` |
 | ふぁ / ふぃ / ふぇ / ふぉ | `fa fi fe fo`, plus explicit `fu` + small-kana forms |
+| ゔぁ / ゔぃ / ゔぇ / ゔぉ | `va vi ve vo`, plus explicit `vu` + small-kana forms |
 | しぇ / じぇ / ちぇ | `she sye` / `je jye zye` / `che tye cye`, plus explicit small-kana forms |
 | っ | The first consonant of the next spelling, or `ltu xtu ltsu xtsu` |
 | ん | `n nn n' xn`; `n'` and `xn` are controlled by `[mode.romaji]` |

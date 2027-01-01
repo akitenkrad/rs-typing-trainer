@@ -71,7 +71,7 @@ fn representative_guides_cover_hiragana_classes_and_are_accepted() {
         "きゃきゅきょしゃしゅしょちゃちゅちょ",
         "にゃにゅにょひゃひゅひょみゃみゅみょりゃりゅりょ",
         "ぎゃぎゅぎょじゃじゅじょびゃびゅびょぴゃぴゅぴょ",
-        "てぃでぃふぁふぃふぇふぉしぇじぇちぇ",
+        "てぃでぃふぁふぃふぇふぉゔぁゔぃゔぇゔぉしぇじぇちぇ",
         "きっとあっほん",
         "ー、。？！",
         "abc123!?",
@@ -81,4 +81,20 @@ fn representative_guides_cover_hiragana_classes_and_are_accepted() {
         let guide = RomajiJudge::new(reading).guide().to_owned();
         assert!(accepts(reading, &guide), "guide {guide:?} for {reading:?}");
     }
+}
+
+#[test]
+fn v_row_syllables_accept_the_short_and_the_explicit_spellings() {
+    for (reading, spellings) in [
+        ("ゔぁ", ["va", "vuxa", "vula"]),
+        ("ゔぃ", ["vi", "vuxi", "vuli"]),
+        ("ゔぇ", ["ve", "vuxe", "vule"]),
+        ("ゔぉ", ["vo", "vuxo", "vulo"]),
+    ] {
+        assert_eq!(RomajiJudge::new(reading).guide(), spellings[0]);
+        for spelling in spellings {
+            assert!(accepts(reading, spelling), "{spelling:?} for {reading:?}");
+        }
+    }
+    assert!(accepts("ゔぁいおりん", "vaiorinn"));
 }

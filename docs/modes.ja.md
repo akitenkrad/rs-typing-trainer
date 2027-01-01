@@ -120,6 +120,7 @@ weekly_theme = true
 | 小書きかな | `la/xa`，`li/xi`，`lu/xu`，`le/xe`，`lo/xo`，`lya/xya`，`lyu/xyu`，`lyo/xyo`，`lwa/xwa` |
 | てぃ / でぃ | `thi texi teli` / `dhi dexi deli` |
 | ふぁ / ふぃ / ふぇ / ふぉ | `fa fi fe fo` と，`fu`＋小書きかなを明示する形 |
+| ゔぁ / ゔぃ / ゔぇ / ゔぉ | `va vi ve vo` と，`vu`＋小書きかなを明示する形 |
 | しぇ / じぇ / ちぇ | `she sye` / `je jye zye` / `che tye cye` と，小書きかなを明示する形 |
 | っ | 次の綴りの先頭子音，または `ltu xtu ltsu xtsu` |
 | ん | `n nn n' xn`．`n'` と `xn` は `[mode.romaji]` で切替 |
