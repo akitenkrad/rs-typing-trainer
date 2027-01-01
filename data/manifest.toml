@@ -3062,8 +3062,8 @@ sha256 = "b9603d39b043166b6f37dc7d9a5973a65ffba3b32b32f7400efb55080001a682"
 
 [[outputs]]
 path = "ja_words.tsv.gz"
-count = 11995
-sha256 = "5385faf4d6130378a62820159a0cc351dd06a027e03c50224e2ce1ba137c83ad"
+count = 11989
+sha256 = "63c6f15a3f6c1d6be459d007bfb28c985466d82fd0203c49a2a70a5d86183f5d"
 
 [[outputs]]
 path = "en_phrases.tsv.gz"
@@ -3083,12 +3083,12 @@ sha256 = "271402caad3e3edf023db6e8b77a87e520b77533ce8e0dac456bcc42e3bce130"
 [[outputs]]
 path = "ja_sentences.tsv.gz"
 count = 7394
-sha256 = "9a3890a22140008c28f157866cf6269efbf788696e34c12ea492a73e381ee303"
+sha256 = "ea1212216f1a851aa5597c122caa6a0b1ef3b9e1c162c94dccef4392c4edf73b"
 
 [[outputs]]
 path = "ja_passages.tsv.gz"
 count = 2204
-sha256 = "313668663577e287295a27a0377ba7b593d898b0025a67fff9ee6ac8d41792cb"
+sha256 = "fce9f837dd37f331d2e1740d2d990df7968035a3866dd347940fed2429825af6"
 
 [[outputs]]
 path = "aozora_works.tsv.gz"
